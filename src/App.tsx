@@ -25,7 +25,7 @@ import QuestionSelector, { Question } from "./QuestionSelector";
 import { format } from "sql-formatter";
 import initSqlJs from "sql.js";
 import ViewsTable, { View } from "./ViewsTable";
-import { raToSQL, RAError } from "./ra-engine/relationalAlgebra";
+import { raRuntimeError, raToSQL, RAError } from "./ra-engine/relationalAlgebra";
 import RAReference from "./ra-engine/RAReference";
 import RAPreview from "./ra-engine/RAPreview";
 import SqlEditor, { type SqlEditorHandle } from "./SqlEditor";
@@ -413,7 +413,8 @@ function App() {
       }
       await refreshViews(true);
     } catch (e) {
-      setError((e as Error).message);
+      const message = (e as Error).message;
+      setError(editorMode === "ra" ? raRuntimeError(message) : message);
     }
   }, [database, query, refreshViews, editorMode, t]);
 

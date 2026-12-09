@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import initSqlJs, { type Database } from "sql.js";
-import { raToSQL, RAError } from "./relationalAlgebra";
+import { raRuntimeError, raToSQL, RAError } from "./relationalAlgebra";
 import { SqliteEngine } from "../database/sqliteEngine";
 import { PgliteEngine } from "../database/pgliteEngine";
 import { PGlite } from "@electric-sql/pglite";
@@ -1120,5 +1120,18 @@ describe.each(["sqlite", "postgresql"] as const)("lecture notation executed on %
       expect(a.values.length).toBeGreaterThan(0);
       expect(a).toEqual(await run(canonical));
     });
+  });
+});
+
+describe("errors in relational algebra mode never show SQL", () => {
+  it("keeps database messages that do not quote the query", () => {
+    expect(raRuntimeError("no such function: NOPE")).toBe("no such function: NOPE");
+    expect(raRuntimeError("operator does not exist: text = integer")).toBe("operator does not exist: text = integer");
+  });
+
+  it("replaces messages that quote the generated SQL", () => {
+    for (const message of ['column "t0"."c3" does not exist', 'near "c1": syntax error', "syntax error in SELECT DISTINCT"]) {
+      expect(raRuntimeError(message)).toBe("The database could not evaluate this expression.");
+    }
   });
 });

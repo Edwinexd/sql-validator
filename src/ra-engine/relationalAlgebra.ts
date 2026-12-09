@@ -35,3 +35,14 @@ export async function raToSQL(input: string, db?: DatabaseEngine): Promise<strin
   if (result.tag === "err") throw new RAError(result.message);
   return result.sql;
 }
+
+/**
+ * A database error from running translated relational algebra, without the
+ * SQL: students work in relational algebra and are not shown the SQL. Errors
+ * such as "no such function: NOPE" pass through; any that quote the generated
+ * query are replaced by a neutral message.
+ */
+export function raRuntimeError(message: string): string {
+  if (/"t\d+"|"c\d+"|\bSELECT\b/i.test(message)) return "The database could not evaluate this expression.";
+  return message;
+}

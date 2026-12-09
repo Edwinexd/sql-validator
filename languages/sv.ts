@@ -442,7 +442,6 @@ const sv: LanguageDefinition = {
     changelog: "Changelog",
     modeSQL: "SQL",
     modeRA: "Relationsalgebra",
-    generatedSQL: "Genererad SQL",
     raParseError: "Relationsalgebra-fel: {{message}}",
     engineLoadFailed: "Kunde inte ladda PostgreSQL-motorn. Återgår till SQLite.",
     raPlaceholder: "-- Skriv ett relationsalgebrauttryck\n-- Klicka på 'Relationsalgebrareferens' för syntax",
