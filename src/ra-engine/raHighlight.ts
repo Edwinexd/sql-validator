@@ -27,7 +27,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import {
   UNARY_SYMBOLS, BINARY_SYMBOLS, UNARY_KEYWORDS, BINARY_KEYWORDS,
-  LOGIC_KEYWORDS, IDENT_START, IDENT_CHAR, QUOTE_CHARS, esc,
+  LOGIC_KEYWORDS, IDENT_START, IDENT_CHAR, QUOTE_CHARS, esc, keywordLength,
 } from "./raShared";
 
 // Only color/opacity — never font-weight/size which affect character width
@@ -175,6 +175,8 @@ export function highlightRA(code: string, dark = false): string {
     if (IDENT_START.test(code[i])) {
       let end = i;
       while (end < code.length && IDENT_CHAR.test(code[end])) end++;
+      // sigma_{cond}: colour the keyword, the _ is handled as a bracket prefix
+      end = i + keywordLength(code.slice(i, end), code.slice(end));
       const word = code.slice(i, end);
       const lower = word.toLowerCase();
       if (UNARY_KEYWORDS.has(lower) || BINARY_KEYWORDS.has(lower)) {

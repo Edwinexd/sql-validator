@@ -30,6 +30,8 @@ describe("RA highlighter character preservation", () => {
     "-- comment\nPerson",
     "Π namn Σ ort = ‘Solna’ (Person ⨝ Student) ∖ R",
     "σ ort = “Solna” (Person)",
+    "sigma_{age > 20}(Person) join_ [a = b] R",
+    "my_table_ [x]",
     "A ⟵ π\u200B namn\u00A0(Person)",
     "Person ⋈ Student",
     "Person |X| Student",

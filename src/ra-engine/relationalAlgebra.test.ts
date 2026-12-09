@@ -1640,6 +1640,10 @@ describe.each(["sqlite", "postgresql"] as const)("lecture notation executed on %
       ["σ pnr = pnr (Person)", "σ[pnr = pnr](Person)"],
       ["σ LOWER(ort) = 'solna' (Person)", "σ[LOWER(ort) = 'solna'](Person)"],
       ["σ namn = LOWER(namn) or ålder > 20 (Person)", "σ[namn = LOWER(namn) or ålder > 20](Person)"],
+      ["sigma_{ort = 'Solna'}(Person)", "σ[ort = 'Solna'](Person)"],
+      ["pi_[namn] sigma_ {ort = 'Solna'} Person", "π[namn](σ[ort = 'Solna'](Person))"],
+      ["Person |X| [Person.pnr = Student.pnr] Student", "Person ⋈[Person.pnr = Student.pnr] Student"],
+      ["Person join_{Person.pnr = Student.pnr} Student", "Person ⋈[Person.pnr = Student.pnr] Student"],
       ["ρ P (Person)", "ρ[P](Person)"],
       ["σ P.ålder > 20 (ρ P (Person))", "σ[P.ålder > 20](ρ[P](Person))"],
     ])("%s", async (implicit, bracketed) => {

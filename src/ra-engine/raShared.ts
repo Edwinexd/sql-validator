@@ -225,6 +225,18 @@ export function extractBracketContent(code: string, startI: number): [number, st
   return [startI, null];
 }
 
+/**
+ * Length of `word` without a trailing `_` decoration when the word is an RA
+ * operator keyword written LaTeX-style before a bracket (sigma_{cond}),
+ * otherwise the full length.
+ */
+export function keywordLength(word: string, rest: string): number {
+  const bare = word.replace(/_+$/, "");
+  if (bare === word || !/^\s*[[{]/.test(rest)) return word.length;
+  const lower = bare.toLowerCase();
+  return UNARY_KEYWORDS.has(lower) || BINARY_KEYWORDS.has(lower) ? bare.length : word.length;
+}
+
 /** All keywords that are RA operators (unary + binary) */
 const RA_OPERATOR_KEYWORDS = new Set([...UNARY_KEYWORDS, ...BINARY_KEYWORDS]);
 

@@ -23,7 +23,7 @@ import {
   LOGIC_KEYWORDS, UNARY_KEYWORD_SYMBOLS, BINARY_KEYWORD_SYMBOLS,
   IDENT_START, IDENT_CHAR,
   esc, skipWs, highlightSubContent, extractBracketContent, extractImplicitSubscript,
-  normalizeRA,
+  normalizeRA, keywordLength,
 } from "./raShared";
 
 /**
@@ -133,6 +133,7 @@ function extractImplicitJoinCondition(code: string, i: number): [number, string]
     if (code[k] === "'") { k = skipString(code, k); continue; }
     if (code[k] === "(" || UNARY_SYMBOLS.has(code[k])) { operandFollows = true; break; }
     if (BINARY_SYMBOLS.has(code[k])) break;
+    if (code[k] === "<" && code[k + 1] === "-") break; // ASCII assignment arrow
     if (IDENT_START.test(code[k]) && (k === 0 || !IDENT_CHAR.test(code[k - 1]))) {
       const kw = keywordAt(code, k);
       if (kw === "unary") { operandFollows = true; break; }
@@ -260,14 +261,15 @@ export function renderRAPreview(rawCode: string, forExport = false): string {
     }
 
     if (code[i] === "|") {
-      if (i + 2 < code.length && (code[i + 1] === "X" || code[i + 1] === "x") && code[i + 2] === "|") {
+      const len = i + 2 < code.length && (code[i + 1] === "X" || code[i + 1] === "x") && code[i + 2] === "|" ? 3
+        : i + 3 < code.length && code[i + 1] === ">" && code[i + 2] === "<" && code[i + 3] === "|" ? 4
+          : 0;
+      if (len > 0) {
+        // |X| and |><| are joins too: render their condition as a subscript
         result.push(tag("op", "⋈"));
-        i += 3;
-        continue;
-      }
-      if (i + 3 < code.length && code[i + 1] === ">" && code[i + 2] === "<" && code[i + 3] === "|") {
-        result.push(tag("op", "⋈"));
-        i += 4;
+        const [newI, html] = consumeBinarySubscript(code, i + len, tag, sub, "⋈");
+        i = newI;
+        result.push(html);
         continue;
       }
     }
@@ -313,6 +315,10 @@ export function renderRAPreview(rawCode: string, forExport = false): string {
     if (IDENT_START.test(code[i])) {
       let ident = "";
       while (i < code.length && IDENT_CHAR.test(code[i])) { ident += code[i]; i++; }
+      // sigma_{cond}: leave the _ for the subscript, it is decoration
+      const keepLen = keywordLength(ident, code.slice(i));
+      i -= ident.length - keepLen;
+      ident = ident.slice(0, keepLen);
       const lower = ident.toLowerCase();
       if (UNARY_KEYWORD_SYMBOLS[lower]) {
         const op = UNARY_KEYWORD_SYMBOLS[lower];

@@ -265,6 +265,12 @@ function tokenize(rawInput: string): Token[] {
         ident += input[i];
         i++;
       }
+      // LaTeX-style keyword subscripts (sigma_{cond}): the trailing _ is decoration
+      const bare = ident.replace(/_+$/, "");
+      if (bare !== ident && KEYWORD_OPS[bare.toLowerCase()] && /^\s*[[{]/.test(input.slice(i))) {
+        tokens.push({ type: KEYWORD_OPS[bare.toLowerCase()], value: bare, pos });
+        continue;
+      }
       const lower = ident.toLowerCase();
       if (KEYWORD_OPS[lower]) {
         tokens.push({ type: KEYWORD_OPS[lower], value: ident, pos });

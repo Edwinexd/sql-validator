@@ -6,7 +6,7 @@ import { StreamLanguage, type StreamParser } from "@codemirror/language";
 import {
   UNARY_SYMBOLS, BINARY_SYMBOLS, UNARY_KEYWORDS, BINARY_KEYWORDS,
   LOGIC_KEYWORDS, IDENT_START, IDENT_CHAR,
-  QUOTE_CHARS,
+  QUOTE_CHARS, keywordLength,
 } from "./raShared";
 
 interface RAState {
@@ -114,6 +114,8 @@ const raParser: StreamParser<RAState> = {
       while (!stream.eol() && IDENT_CHAR.test(stream.string[stream.pos])) {
         stream.pos++;
       }
+      // sigma_{cond}: the keyword ends before the decorative _
+      stream.pos = wordStart + keywordLength(stream.string.slice(wordStart, stream.pos), stream.string.slice(stream.pos));
       const word = stream.string.slice(wordStart, stream.pos);
       if (word.length === 0) {
         stream.next();
