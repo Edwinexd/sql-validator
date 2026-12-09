@@ -18,6 +18,8 @@
  * that an aggregate depends on the multiset of its inputs, not their order.
  */
 
+import type { AggregateExpr, ColumnRef, ConditionNode, Program, RANode, RenameMapping, SortColumn, ValueExpr } from "./parser";
+
 // ─── Values ─────────────────────────────────────────────────────────────────
 
 export type Value = { tag: "null" } | { tag: "num"; n: number } | { tag: "text"; s: string };
@@ -758,4 +760,593 @@ export function compileCorrect(e: RA, db: Database, names: string[]): boolean {
   //@ ensures forall(i: nat, forall(j: nat, i < j && j < evalQuery(finalQuery(e, db, names), db).rows.length ==> evalQuery(finalQuery(e, db, names), db).rows[i] !== evalQuery(finalQuery(e, db, names), db).rows[j]))
   //@ ensures evalQuery(finalQuery(e, db, names), db).columns === nameList(names)
   return valid(e, db) && names.length === width(e, db);
+}
+
+// ─── The checker ────────────────────────────────────────────────────────────
+// Resolves the parser's syntax tree against the catalog. Everything it accepts
+// is valid, so compileCorrect applies to it. Assignments are inlined (their
+// meaning is substitution); ρ, δ and τ only change names or presentation.
+
+/** A result column: its name, and the relation names that can qualify it */
+export type Col = { name: string; quals: string[] };
+export type Binding = { name: string; e: RA; cols: Col[] };
+export type OrderKey = { index: number; desc: boolean };
+
+export type RelCheck = { tag: "ok"; e: RA; cols: Col[] } | { tag: "err"; message: string };
+export type ScalarCheck = { tag: "ok"; s: Scalar } | { tag: "err"; message: string };
+export type CondCheck = { tag: "ok"; c: Cond } | { tag: "err"; message: string };
+export type IndexCheck = { tag: "ok"; index: number } | { tag: "err"; message: string };
+export type ColsCheck = { tag: "ok"; cols: number[] } | { tag: "err"; message: string };
+export type PairsCheck = { tag: "ok"; pairs: Pair[]; keep: number[] } | { tag: "err"; message: string };
+export type ArgsCheck = { tag: "ok"; args: Scalar[] } | { tag: "err"; message: string };
+export type AggsCheck = { tag: "ok"; aggs: Agg[]; names: string[] } | { tag: "err"; message: string };
+export type OrderCheck = { tag: "ok"; order: OrderKey[] } | { tag: "err"; message: string };
+export type Compiled =
+  | { tag: "ok"; e: RA; names: string[]; order: OrderKey[] }
+  | { tag: "err"; message: string };
+
+function asciiLower(c: number): number {
+  if (c >= 0x41 && c <= 0x5a) return c + 32;
+  return c;
+}
+
+/** Equal from position i on, ignoring ASCII case */
+function identEqFrom(a: string, b: string, i: number): boolean {
+  //@ requires 0 <= i && i <= a.length && a.length === b.length
+  //@ decreases a.length - i
+  if (i === a.length) return true;
+  return asciiLower(a.charCodeAt(i)) === asciiLower(b.charCodeAt(i)) && identEqFrom(a, b, i + 1);
+}
+
+/** SQL identifier equality: ASCII letters compare case-insensitively, as in SQLite and PostgreSQL */
+export function identEq(a: string, b: string): boolean {
+  return a.length === b.length && identEqFrom(a, b, 0);
+}
+
+export function findTable(tables: TableInfo[], name: string): number {
+  //@ ensures -1 <= \result && \result < tables.length
+  let i = 0;
+  while (i < tables.length) {
+    //@ invariant 0 <= i && i <= tables.length
+    //@ decreases tables.length - i
+    if (identEq(tables[i].name, name)) return i;
+    i = i + 1;
+  }
+  return -1;
+}
+
+/** The latest binding of a variable, or -1 */
+export function findBinding(env: Binding[], name: string): number {
+  //@ ensures -1 <= \result && \result < env.length
+  let i = env.length;
+  while (i > 0) {
+    //@ invariant 0 <= i && i <= env.length
+    //@ decreases i
+    if (identEq(env[i - 1].name, name)) return i - 1;
+    i = i - 1;
+  }
+  return -1;
+}
+
+function columnList(cols: Col[]): string {
+  let out = "";
+  let i = 0;
+  while (i < cols.length) {
+    //@ invariant 0 <= i && i <= cols.length
+    //@ decreases cols.length - i
+    out = out + (i > 0 ? ", " : "") + cols[i].name;
+    i = i + 1;
+  }
+  return out;
+}
+
+function hasQual(quals: string[], q: string): boolean {
+  let i = 0;
+  while (i < quals.length) {
+    //@ invariant 0 <= i && i <= quals.length
+    //@ decreases quals.length - i
+    if (identEq(quals[i], q)) return true;
+    i = i + 1;
+  }
+  return false;
+}
+
+/** The one column a reference names: by name, and by relation when qualified */
+export function resolveColumn(cols: Col[], table: string, column: string, qualified: boolean): IndexCheck {
+  //@ ensures \result.tag === "ok" ==> 0 <= \result.index && \result.index < cols.length
+  let found = -1;
+  let count = 0;
+  let i = 0;
+  while (i < cols.length) {
+    //@ invariant 0 <= i && i <= cols.length
+    //@ invariant -1 <= found && found < i
+    //@ invariant count > 0 ==> found >= 0
+    //@ decreases cols.length - i
+    if (identEq(cols[i].name, column) && (!qualified || hasQual(cols[i].quals, table))) {
+      if (count === 0) found = i;
+      count = count + 1;
+    }
+    i = i + 1;
+  }
+  const written = qualified ? table + "." + column : column;
+  if (count === 0) return { tag: "err", message: "Unknown column '" + written + "'. Available columns: [" + columnList(cols) + "]" };
+  if (count > 1) return { tag: "err", message: "Column '" + written + "' is ambiguous; qualify it with its relation's name" };
+  return { tag: "ok", index: found };
+}
+
+function resolveRef(cols: Col[], ref: ColumnRef): IndexCheck {
+  //@ ensures \result.tag === "ok" ==> 0 <= \result.index && \result.index < cols.length
+  const t = ref.table;
+  if (t === undefined) return resolveColumn(cols, "", ref.column, false);
+  return resolveColumn(cols, t, ref.column, true);
+}
+
+/** A number literal: digits, with at most one '.' between digits */
+export function numberOk(s: string): boolean {
+  if (s.length === 0) return false;
+  let dots = 0;
+  let i = 0;
+  while (i < s.length) {
+    //@ invariant 0 <= i && i <= s.length
+    //@ decreases s.length - i
+    const c = s.charCodeAt(i);
+    if (c === 0x2e) {
+      if (i === 0 || i === s.length - 1) return false;
+      dots = dots + 1;
+    } else if (c < 0x30 || c > 0x39) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return dots <= 1;
+}
+
+export function checkScalar(v: ValueExpr, cols: Col[]): ScalarCheck {
+  //@ ensures \result.tag === "ok" ==> scalarOk(\result.s, cols.length)
+  if (v.type === "string") return { tag: "ok", s: { tag: "lit", lit: { tag: "text", s: v.value } } };
+  if (v.type === "number") {
+    if (!numberOk(v.value)) return { tag: "err", message: "Invalid number '" + v.value + "'" };
+    return { tag: "ok", s: { tag: "lit", lit: { tag: "num", text: v.value } } };
+  }
+  if (v.type === "columnRef") {
+    const r = resolveRef(cols, v.ref);
+    if (r.tag === "err") return { tag: "err", message: r.message };
+    return { tag: "ok", s: { tag: "col", index: r.index } };
+  }
+  const a = checkArgs(v.args, cols);
+  if (a.tag === "err") return { tag: "err", message: a.message };
+  return { tag: "ok", s: { tag: "call", name: v.name, args: a.args } };
+}
+
+function checkArgs(args: ValueExpr[], cols: Col[]): ArgsCheck {
+  //@ ensures \result.tag === "ok" ==> forall(k: nat, k < \result.args.length ==> scalarOk(\result.args[k], cols.length))
+  const out: Scalar[] = [];
+  let i = 0;
+  while (i < args.length) {
+    //@ invariant 0 <= i && i <= args.length
+    //@ invariant forall(k: nat, k < out.length ==> scalarOk(out[k], cols.length))
+    //@ decreases args.length - i
+    const s = checkScalar(args[i], cols);
+    if (s.tag === "err") return { tag: "err", message: s.message };
+    out.push(s.s);
+    i = i + 1;
+  }
+  return { tag: "ok", args: out };
+}
+
+function cmpOp(op: string): CmpOp {
+  if (op === "=") return "eq";
+  if (op === "<>") return "ne";
+  if (op === "<") return "lt";
+  if (op === ">") return "gt";
+  if (op === "<=") return "le";
+  return "ge";
+}
+
+export function checkCond(c: ConditionNode, cols: Col[]): CondCheck {
+  //@ ensures \result.tag === "ok" ==> condOk(\result.c, cols.length)
+  if (c.type === "comparison") {
+    const l = checkScalar(c.left, cols);
+    if (l.tag === "err") return { tag: "err", message: l.message };
+    const r = checkScalar(c.right, cols);
+    if (r.tag === "err") return { tag: "err", message: r.message };
+    return { tag: "ok", c: { tag: "cmp", op: cmpOp(c.op), left: l.s, right: r.s } };
+  }
+  if (c.type === "and") {
+    const a = checkCond(c.left, cols);
+    if (a.tag === "err") return a;
+    const b = checkCond(c.right, cols);
+    if (b.tag === "err") return b;
+    return { tag: "ok", c: { tag: "and", left: a.c, right: b.c } };
+  }
+  if (c.type === "or") {
+    const a = checkCond(c.left, cols);
+    if (a.tag === "err") return a;
+    const b = checkCond(c.right, cols);
+    if (b.tag === "err") return b;
+    return { tag: "ok", c: { tag: "or", left: a.c, right: b.c } };
+  }
+  const x = checkCond(c.operand, cols);
+  if (x.tag === "err") return x;
+  return { tag: "ok", c: { tag: "not", inner: x.c } };
+}
+
+function resolveAll(cols: Col[], refs: ColumnRef[]): ColsCheck {
+  //@ ensures \result.tag === "ok" ==> colsOk(\result.cols, cols.length) && \result.cols.length === refs.length
+  const out: number[] = [];
+  let i = 0;
+  while (i < refs.length) {
+    //@ invariant 0 <= i && i <= refs.length && out.length === i
+    //@ invariant colsOk(out, cols.length)
+    //@ decreases refs.length - i
+    const r = resolveRef(cols, refs[i]);
+    if (r.tag === "err") return { tag: "err", message: r.message };
+    out.push(r.index);
+    i = i + 1;
+  }
+  return { tag: "ok", cols: out };
+}
+
+function pickCols(cols: Col[], idx: number[]): Col[] {
+  return idx.map((k) => (0 <= k && k < cols.length ? cols[k] : { name: "", quals: [] }));
+}
+
+function withQuals(cols: Col[], quals: string[]): Col[] {
+  return cols.map((c) => ({ name: c.name, quals: quals }));
+}
+
+/** How many columns of cols are called name */
+function countNamed(cols: Col[], name: string): number {
+  let n = 0;
+  let i = 0;
+  while (i < cols.length) {
+    //@ invariant 0 <= i && i <= cols.length
+    //@ decreases cols.length - i
+    if (identEq(cols[i].name, name)) n = n + 1;
+    i = i + 1;
+  }
+  return n;
+}
+
+/**
+ * Columns shared by name (natural join and semi-joins): pairs (left, right),
+ * and the right columns that are not shared.
+ */
+export function commonColumns(l: Col[], r: Col[]): PairsCheck {
+  //@ ensures \result.tag === "ok" ==> pairsOk(\result.pairs, l.length, r.length) && colsOk(\result.keep, r.length)
+  const pairs: Pair[] = [];
+  const keep: number[] = [];
+  let j = 0;
+  while (j < r.length) {
+    //@ invariant 0 <= j && j <= r.length
+    //@ invariant pairsOk(pairs, l.length, r.length) && colsOk(keep, r.length)
+    //@ decreases r.length - j
+    let found = -1;
+    let i = 0;
+    while (i < l.length) {
+      //@ invariant 0 <= i && i <= l.length && -1 <= found && found < l.length
+      //@ decreases l.length - i
+      if (identEq(l[i].name, r[j].name)) found = i;
+      i = i + 1;
+    }
+    if (found >= 0) {
+      if (countNamed(l, r[j].name) > 1 || countNamed(r, r[j].name) > 1) {
+        return { tag: "err", message: "Column '" + r[j].name + "' appears more than once; rename it with ρ before joining" };
+      }
+      pairs.push({ left: found, right: j });
+    } else {
+      keep.push(j);
+    }
+    j = j + 1;
+  }
+  return { tag: "ok", pairs: pairs, keep: keep };
+}
+
+/** The right operand's column order for ∪ ∩ −: by name if the names match, else by position */
+export function alignColumns(l: Col[], r: Col[], what: string): ColsCheck {
+  //@ ensures \result.tag === "ok" ==> \result.cols.length === l.length && colsOk(\result.cols, r.length)
+  if (l.length !== r.length) {
+    return { tag: "err", message: what + " requires both sides to have the same number of columns. Left has " + `${l.length}` +
+      " column(s): [" + columnList(l) + "], right has " + `${r.length}` + " column(s): [" + columnList(r) + "]." };
+  }
+  const perm: number[] = [];
+  let byName = true;
+  let i = 0;
+  while (i < l.length) {
+    //@ invariant 0 <= i && i <= l.length && perm.length === i
+    //@ invariant colsOk(perm, r.length)
+    //@ decreases l.length - i
+    let found = -1;
+    let count = 0;
+    let j = 0;
+    while (j < r.length) {
+      //@ invariant 0 <= j && j <= r.length && -1 <= found && found < r.length
+      //@ decreases r.length - j
+      if (identEq(l[i].name, r[j].name)) {
+        found = j;
+        count = count + 1;
+      }
+      j = j + 1;
+    }
+    if (count !== 1 || found < 0) byName = false;
+    perm.push(found >= 0 ? found : i);
+    i = i + 1;
+  }
+  if (byName) return { tag: "ok", cols: perm };
+  return { tag: "ok", cols: range(l.length) };
+}
+
+/** ÷: every divisor column must be a dividend column; the quotient keeps the rest */
+export function divisionColumns(l: Col[], r: Col[]): PairsCheck {
+  //@ ensures \result.tag === "ok" ==> pairsOk(\result.pairs, l.length, r.length) && colsOk(\result.keep, l.length)
+  const pairs: Pair[] = [];
+  let j = 0;
+  while (j < r.length) {
+    //@ invariant 0 <= j && j <= r.length && pairsOk(pairs, l.length, r.length)
+    //@ decreases r.length - j
+    let found = -1;
+    let i = 0;
+    while (i < l.length) {
+      //@ invariant 0 <= i && i <= l.length && -1 <= found && found < l.length
+      //@ decreases l.length - i
+      if (identEq(l[i].name, r[j].name)) found = i;
+      i = i + 1;
+    }
+    if (found < 0) return { tag: "err", message: "Division: the divisor's column '" + r[j].name + "' is not a column of the dividend [" + columnList(l) + "]" };
+    pairs.push({ left: found, right: j });
+    j = j + 1;
+  }
+  const keep: number[] = [];
+  let i = 0;
+  while (i < l.length) {
+    //@ invariant 0 <= i && i <= l.length && colsOk(keep, l.length)
+    //@ decreases l.length - i
+    if (countNamed(r, l[i].name) === 0) keep.push(i);
+    i = i + 1;
+  }
+  if (keep.length === 0) {
+    return { tag: "err", message: "Division requires the dividend to have columns not present in the divisor. Left columns: [" +
+      columnList(l) + "], Right columns: [" + columnList(r) + "]." };
+  }
+  return { tag: "ok", pairs: pairs, keep: keep };
+}
+
+function checkAggs(aggs: AggregateExpr[], cols: Col[]): AggsCheck {
+  //@ ensures \result.tag === "ok" ==> forall(k: nat, k < \result.aggs.length ==> -1 <= \result.aggs[k].arg && \result.aggs[k].arg < cols.length) && \result.aggs.length === \result.names.length
+  const out: Agg[] = [];
+  const names: string[] = [];
+  let i = 0;
+  while (i < aggs.length) {
+    //@ invariant 0 <= i && i <= aggs.length && out.length === names.length
+    //@ invariant forall(k: nat, k < out.length ==> -1 <= out[k].arg && out[k].arg < cols.length)
+    //@ decreases aggs.length - i
+    const a = aggs[i];
+    let arg = -1;
+    let label = a.func + "(*)";
+    if (a.column.column !== "*") {
+      const r = resolveRef(cols, a.column);
+      if (r.tag === "err") return { tag: "err", message: r.message };
+      arg = r.index;
+      label = a.func + "(" + a.column.column + ")";
+    }
+    const alias = a.alias;
+    out.push({ func: a.func, arg: arg });
+    names.push(alias === undefined ? label : alias);
+    i = i + 1;
+  }
+  return { tag: "ok", aggs: out, names: names };
+}
+
+/** Rename columns old→new; every old name must be a column */
+function renameColumns(cols: Col[], maps: RenameMapping[]): RelCheck {
+  //@ ensures \result.tag === "ok" ==> \result.cols.length === cols.length
+  const out = [...cols];
+  let i = 0;
+  while (i < maps.length) {
+    //@ invariant 0 <= i && i <= maps.length && out.length === cols.length
+    //@ decreases maps.length - i
+    const r = resolveColumn(out, "", maps[i].from, false);
+    if (r.tag === "err") return { tag: "err", message: "Rename (ρ): column '" + maps[i].from + "' does not exist. Available columns: [" + columnList(out) + "]." };
+    out[r.index] = { name: maps[i].to, quals: out[r.index].quals };
+    i = i + 1;
+  }
+  return { tag: "ok", e: { tag: "table", table: 0 }, cols: out };
+}
+
+function namedCols(names: string[], quals: string[]): Col[] {
+  return names.map((n) => ({ name: n, quals: quals }));
+}
+
+function aggCols(names: string[]): Col[] {
+  return names.map((n) => ({ name: n, quals: [] }));
+}
+
+/** The bindings are valid against the catalog */
+export function envOk(env: Binding[], db: Database): boolean {
+  return env.every((b) => valid(b.e, db) && width(b.e, db) === b.cols.length);
+}
+
+export function checkRel(node: RANode, db: Database, env: Binding[]): RelCheck {
+  //@ requires envOk(env, db)
+  //@ ensures \result.tag === "ok" ==> valid(\result.e, db) && width(\result.e, db) === \result.cols.length
+  if (node.type === "table") {
+    const b = findBinding(env, node.name);
+    if (b >= 0) return { tag: "ok", e: env[b].e, cols: env[b].cols };
+    const t = findTable(db.tables, node.name);
+    if (t < 0) return { tag: "err", message: "Table '" + node.name + "' does not exist" };
+    return { tag: "ok", e: { tag: "table", table: t }, cols: namedCols(db.tables[t].columns, [db.tables[t].name]) };
+  }
+  if (node.type === "selection") {
+    const r = checkRel(node.relation, db, env);
+    if (r.tag === "err") return r;
+    const c = checkCond(node.condition, r.cols);
+    if (c.tag === "err") return { tag: "err", message: c.message };
+    return { tag: "ok", e: { tag: "select", cond: c.c, input: r.e }, cols: r.cols };
+  }
+  if (node.type === "projection") {
+    const r = checkRel(node.relation, db, env);
+    if (r.tag === "err") return r;
+    const ix = resolveAll(r.cols, node.columns);
+    if (ix.tag === "err") return { tag: "err", message: ix.message };
+    return { tag: "ok", e: { tag: "project", cols: ix.cols, input: r.e }, cols: pickCols(r.cols, ix.cols) };
+  }
+  if (node.type === "rename") {
+    const r = checkRel(node.relation, db, env);
+    if (r.tag === "err") return r;
+    const rel = node.relationName;
+    if (rel !== undefined) {
+      const names = node.columnNames;
+      if (names === undefined) return { tag: "ok", e: r.e, cols: withQuals(r.cols, [rel]) };
+      if (names.length !== r.cols.length) {
+        return { tag: "err", message: "Rename (ρ) " + rel + "(" + names.join(", ") + ") gives " + `${names.length}` +
+          " column name(s), but the relation has " + `${r.cols.length}` + " column(s): [" + columnList(r.cols) + "]." };
+      }
+      return { tag: "ok", e: r.e, cols: namedCols(names, [rel]) };
+    }
+    const m = renameColumns(r.cols, node.mappings);
+    if (m.tag === "err") return m;
+    return { tag: "ok", e: r.e, cols: m.cols };
+  }
+  if (node.type === "distinct" || node.type === "sort") {
+    return checkRel(node.relation, db, env);
+  }
+  if (node.type === "group") {
+    const r = checkRel(node.relation, db, env);
+    if (r.tag === "err") return r;
+    const ks = resolveAll(r.cols, node.groupBy);
+    if (ks.tag === "err") return { tag: "err", message: ks.message };
+    const ag = checkAggs(node.aggregates, r.cols);
+    if (ag.tag === "err") return { tag: "err", message: ag.message };
+    return { tag: "ok", e: { tag: "group", keys: ks.cols, aggs: ag.aggs, input: r.e }, cols: [...pickCols(r.cols, ks.cols), ...aggCols(ag.names)] };
+  }
+  return checkBinary(node, db, env);
+}
+
+/** The binary operators: both operands, then how their columns combine */
+export function checkBinary(node: RANode, db: Database, env: Binding[]): RelCheck {
+  //@ requires envOk(env, db)
+  //@ ensures \result.tag === "ok" ==> valid(\result.e, db) && width(\result.e, db) === \result.cols.length
+  if (node.type === "crossProduct") {
+    const l = checkRel(node.left, db, env);
+    if (l.tag === "err") return l;
+    const r = checkRel(node.right, db, env);
+    if (r.tag === "err") return r;
+    return { tag: "ok", e: { tag: "product", left: l.e, right: r.e }, cols: [...l.cols, ...r.cols] };
+  }
+  if (node.type === "naturalJoin") {
+    const l = checkRel(node.left, db, env);
+    if (l.tag === "err") return l;
+    const r = checkRel(node.right, db, env);
+    if (r.tag === "err") return r;
+    const p = commonColumns(l.cols, r.cols);
+    if (p.tag === "err") return { tag: "err", message: p.message };
+    if (p.pairs.length === 0) {
+      return { tag: "err", message: "Natural join has no common columns between the two relations. Left columns: [" + columnList(l.cols) +
+        "], Right columns: [" + columnList(r.cols) + "]. Use a cross product (×) if a cartesian product is intended, or a theta join (⋈[condition]) to specify the join condition." };
+    }
+    return { tag: "ok", e: { tag: "join", pairs: p.pairs, keep: p.keep, left: l.e, right: r.e }, cols: [...l.cols, ...pickCols(r.cols, p.keep)] };
+  }
+  if (node.type === "thetaJoin" || node.type === "leftJoin" || node.type === "rightJoin" || node.type === "fullJoin") {
+    const l = checkRel(node.left, db, env);
+    if (l.tag === "err") return l;
+    const r = checkRel(node.right, db, env);
+    if (r.tag === "err") return r;
+    const cols = [...l.cols, ...r.cols];
+    const c = checkCond(node.condition, cols);
+    if (c.tag === "err") return { tag: "err", message: c.message };
+    if (node.type === "thetaJoin") return { tag: "ok", e: { tag: "theta", cond: c.c, left: l.e, right: r.e }, cols: cols };
+    const kind: OuterKind = node.type === "leftJoin" ? "left" : node.type === "rightJoin" ? "right" : "full";
+    return { tag: "ok", e: { tag: "outer", kind: kind, cond: c.c, left: l.e, right: r.e }, cols: cols };
+  }
+  if (node.type === "union" || node.type === "intersect" || node.type === "difference") {
+    const l = checkRel(node.left, db, env);
+    if (l.tag === "err") return l;
+    const r = checkRel(node.right, db, env);
+    if (r.tag === "err") return r;
+    const what = node.type === "union" ? "Union (∪)" : node.type === "intersect" ? "Intersect (∩)" : "Difference (−)";
+    const perm = alignColumns(l.cols, r.cols, what);
+    if (perm.tag === "err") return { tag: "err", message: perm.message };
+    const op: SetOp = node.type === "union" ? "union" : node.type === "intersect" ? "intersect" : "except";
+    return { tag: "ok", e: { tag: "setop", op: op, perm: perm.cols, left: l.e, right: r.e }, cols: l.cols };
+  }
+  if (node.type === "leftSemiJoin" || node.type === "antiJoin" || node.type === "rightSemiJoin") {
+    const l = checkRel(node.left, db, env);
+    if (l.tag === "err") return l;
+    const r = checkRel(node.right, db, env);
+    if (r.tag === "err") return r;
+    if (node.type === "rightSemiJoin") {
+      const p = commonColumns(r.cols, l.cols);
+      if (p.tag === "err") return { tag: "err", message: p.message };
+      return { tag: "ok", e: { tag: "semi", anti: false, pairs: p.pairs, left: r.e, right: l.e }, cols: r.cols };
+    }
+    const p = commonColumns(l.cols, r.cols);
+    if (p.tag === "err") return { tag: "err", message: p.message };
+    return { tag: "ok", e: { tag: "semi", anti: node.type === "antiJoin", pairs: p.pairs, left: l.e, right: r.e }, cols: l.cols };
+  }
+  if (node.type === "division") {
+    const l = checkRel(node.left, db, env);
+    if (l.tag === "err") return l;
+    const r = checkRel(node.right, db, env);
+    if (r.tag === "err") return r;
+    const d = divisionColumns(l.cols, r.cols);
+    if (d.tag === "err") return { tag: "err", message: d.message };
+    return { tag: "ok", e: { tag: "divide", keep: d.keep, pairs: d.pairs, left: l.e, right: r.e }, cols: pickCols(l.cols, d.keep) };
+  }
+  return { tag: "err", message: "Unsupported expression" };
+}
+
+function orderKeys(cols: Col[], sorts: SortColumn[]): OrderCheck {
+  //@ ensures \result.tag === "ok" ==> forall(k: nat, k < \result.order.length ==> 0 <= \result.order[k].index && \result.order[k].index < cols.length)
+  const out: OrderKey[] = [];
+  let i = 0;
+  while (i < sorts.length) {
+    //@ invariant 0 <= i && i <= sorts.length
+    //@ invariant forall(k: nat, k < out.length ==> 0 <= out[k].index && out[k].index < cols.length)
+    //@ decreases sorts.length - i
+    const r = resolveRef(cols, sorts[i].column);
+    if (r.tag === "err") return { tag: "err", message: r.message };
+    out.push({ index: r.index, desc: sorts[i].desc });
+    i = i + 1;
+  }
+  return { tag: "ok", order: out };
+}
+
+/** A whole program: assignments (inlined), the result, and its order (a top-level τ) */
+export function compileProgram(program: Program, db: Database): Compiled {
+  //@ ensures \result.tag === "ok" ==> valid(\result.e, db) && width(\result.e, db) === \result.names.length
+  const env: Binding[] = [];
+  let i = 0;
+  while (i < program.assignments.length) {
+    //@ invariant 0 <= i && i <= program.assignments.length
+    //@ invariant envOk(env, db)
+    //@ decreases program.assignments.length - i
+    const a = program.assignments[i];
+    const r = checkRel(a.expr, db, env);
+    if (r.tag === "err") return { tag: "err", message: r.message };
+    const names = a.columns;
+    let cols = withQuals(r.cols, [a.name]);
+    if (names !== undefined) {
+      if (names.length !== r.cols.length) {
+        return { tag: "err", message: a.name + "(" + names.join(", ") + ") ← … gives " + `${names.length}` +
+          " column name(s), but the relation has " + `${r.cols.length}` + " column(s): [" + columnList(r.cols) + "]." };
+      }
+      cols = namedCols(names, [a.name]);
+    }
+    env.push({ name: a.name, e: r.e, cols: cols });
+    i = i + 1;
+  }
+  const res = program.result;
+  let order: OrderKey[] = [];
+  let r: RelCheck = { tag: "err", message: "" };
+  if (res.type === "sort") {
+    r = checkRel(res.relation, db, env);
+    if (r.tag === "err") return { tag: "err", message: r.message };
+    const o = orderKeys(r.cols, res.columns);
+    if (o.tag === "err") return { tag: "err", message: o.message };
+    order = o.order;
+  } else {
+    r = checkRel(res, db, env);
+    if (r.tag === "err") return { tag: "err", message: r.message };
+  }
+  return { tag: "ok", e: r.e, names: r.cols.map((c) => c.name), order: order };
 }

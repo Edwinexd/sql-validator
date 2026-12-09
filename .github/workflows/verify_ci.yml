@@ -29,6 +29,6 @@ jobs:
           unzip -q /tmp/dafny.zip -d "$HOME"
           echo "$HOME/dafny" >> "$GITHUB_PATH"
       - name: Verify the core (every file in LemmaScript-files.txt)
-        run: npx lsc check --backend=dafny
+        run: npx lsc check --backend=dafny --slow
       - name: The generated Dafny matches the TypeScript
         run: git diff --exit-code -- src/ra-engine/core
