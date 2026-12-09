@@ -2,9 +2,6 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { DatabaseEngine, QueryResult } from "./types";
 import { normalizePgValue } from "./pgNormalize";
 
-/** A table name: letters (Latin-1 and Latin Extended included), digits and _ */
-const BARE_NAME = /^[a-zA-Z_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F][a-zA-Z0-9_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]*$/;
-
 export class PgliteEngine implements DatabaseEngine {
   readonly engine = "postgresql" as const;
   private db: PGlite;
@@ -62,25 +59,6 @@ export class PgliteEngine implements DatabaseEngine {
       if (/multiple commands/i.test(message)) return "multiple_statements";
       return message;
     }
-  }
-
-  async getColumnNames(sql: string): Promise<string[]> {
-    // A bare table name: let PostgreSQL resolve it, so case folding is its own
-    // (unquoted names are lower-cased in A–Z only: ANSTÄLLD is stored as anstÄlld)
-    if (BARE_NAME.test(sql.trim())) {
-      const tableName = sql.trim();
-      try {
-        const res = await this.db.query(`SELECT * FROM ${tableName} LIMIT 0`);
-        return res.fields.map(f => f.name);
-      } catch {
-        throw new Error(`Table '${tableName}' does not exist`);
-      }
-    }
-
-    // For complex expressions, probe with LIMIT 0
-    const probeSQL = `SELECT * FROM (${sql}) AS _probe LIMIT 0`;
-    const res = await this.db.query(probeSQL);
-    return res.fields.map(f => f.name);
   }
 
   async close(): Promise<void> {

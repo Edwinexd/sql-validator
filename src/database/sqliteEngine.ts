@@ -1,9 +1,6 @@
 import type { Database } from "sql.js";
 import type { DatabaseEngine, QueryResult } from "./types";
 
-/** A table name: letters (Latin-1 and Latin Extended included), digits and _ */
-const BARE_NAME = /^[a-zA-Z_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F][a-zA-Z0-9_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]*$/;
-
 export class SqliteEngine implements DatabaseEngine {
   readonly engine = "sqlite" as const;
   private db: Database;
@@ -28,11 +25,12 @@ export class SqliteEngine implements DatabaseEngine {
 
   async getSchema(): Promise<Record<string, string[]>> {
     const schema: Record<string, string[]> = {};
-    const tables = this.db.exec("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'");
+    // Tables and views: both can be queried, from SQL and from relational algebra
+    const tables = this.db.exec("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'");
     if (tables.length === 0) return schema;
     for (const row of tables[0].values) {
       const tableName = row[0] as string;
-      const cols = this.db.exec(`PRAGMA table_info(${tableName})`);
+      const cols = this.db.exec(`PRAGMA table_info("${tableName.split("\"").join("\"\"")}")`);
       if (cols.length > 0) {
         schema[tableName] = cols[0].values.map(r => r[1] as string);
       }
@@ -54,26 +52,6 @@ export class SqliteEngine implements DatabaseEngine {
     } catch (e) {
       return (e as Error).message;
     }
-  }
-
-  async getColumnNames(sql: string): Promise<string[]> {
-    // For bare table names, use PRAGMA table_info
-    if (BARE_NAME.test(sql.trim())) {
-      const tableName = sql.trim();
-      const res = this.db.exec(`PRAGMA table_info(${tableName})`);
-      if (res.length > 0 && res[0].values.length > 0) {
-        return res[0].values.map(row => String(row[1]));
-      }
-      throw new Error(`Table '${tableName}' does not exist`);
-    }
-
-    // For complex expressions, use prepare to get column names
-    const probeSQL = `SELECT * FROM (${sql}) LIMIT 0`;
-    const stmt = this.db.prepare(probeSQL);
-    stmt.step();
-    const cols = stmt.getColumnNames();
-    stmt.free();
-    return cols;
   }
 
   async close(): Promise<void> {

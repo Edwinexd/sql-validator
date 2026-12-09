@@ -25,7 +25,8 @@ describe("SqliteEngine", () => {
     await expect(engine.getViews()).resolves.toEqual([
       { name: "person_names", query: "CREATE VIEW person_names AS SELECT name FROM people" },
     ]);
-    await expect(engine.getSchema()).resolves.toEqual({ people: ["id", "name"] });
+    // Views are relations too: relational algebra can use them
+    await expect(engine.getSchema()).resolves.toEqual({ people: ["id", "name"], person_names: ["name"] });
   });
 
   it("validates statement counts and syntax", async () => {
@@ -33,12 +34,6 @@ describe("SqliteEngine", () => {
     await expect(engine.validateStatements("SELECT 1")).resolves.toBeNull();
     await expect(engine.validateStatements("SELECT 1; SELECT 2")).resolves.toBe("multiple_statements");
     await expect(engine.validateStatements("SELECT FROM")).resolves.toContain("near");
-  });
-
-  it("gets columns for tables and expressions and reports missing tables", async () => {
-    await expect(engine.getColumnNames("people")).resolves.toEqual(["id", "name"]);
-    await expect(engine.getColumnNames("SELECT name FROM people")).resolves.toEqual(["name"]);
-    await expect(engine.getColumnNames("missing")).rejects.toThrow("Table 'missing' does not exist");
   });
 
   it("returns empty metadata from an empty database", async () => {

@@ -56,7 +56,6 @@ vi.mock("./database/sqliteEngine", () => ({
     getViews = appState.getViews;
     getSchema = appState.getSchema;
     validateStatements = appState.validateStatements;
-    getColumnNames = vi.fn(async () => ["id"]);
     close = vi.fn(async () => undefined);
   },
 }));

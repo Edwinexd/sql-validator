@@ -14,8 +14,6 @@ export interface DatabaseEngine {
   getSchema(): Promise<Record<string, string[]>>;
   /** Validate that input contains at most one statement. Returns error message if invalid. */
   validateStatements(sql: string): Promise<string | null>;
-  /** Get column names produced by a SQL expression (for RA engine) */
-  getColumnNames(sql: string): Promise<string[]>;
   /** The engine type */
   readonly engine: EngineType;
   /** Close the database connection */

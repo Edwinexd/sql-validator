@@ -1,12 +1,13 @@
 # Verified RA core
 
-The relational algebra engine, rewritten as pure TypeScript in the
+The relational algebra engine, written as pure TypeScript in the
 [LemmaScript](https://github.com/midspiral/LemmaScript) subset. The TypeScript
-is the code that ships. `lsc` translates it to Dafny (`*.dfy.gen`), and the
-proofs (`*.dfy`) are checked by Dafny in CI.
+is the code that ships: `../relationalAlgebra.ts` (`raToSQL`) calls
+`compile.ts`. `lsc` translates the core to Dafny (`*.dfy.gen`), and the proofs
+(`*.dfy`, `engine.proof.dfy`) are checked by Dafny in CI (`verify_ci.yml`).
 
-**Status: spike.** It covers base tables and σ, and is not wired into the app
-yet. Everything else is still compiled by `../relationalAlgebra.ts`.
+Pipeline: `lexer.ts` → `parser.ts` → `engine.ts` (`compileProgram`, the
+checker, then `finalQuery`, the translation) → `printSql.ts` (the printer).
 
 ## What is proven
 
@@ -14,34 +15,44 @@ yet. Everything else is still compiled by `../relationalAlgebra.ts`.
 |------|--------|
 | `lexer.ts` | Terminates. Every string access is in bounds. Every token lies inside the input, in order and without overlap. |
 | `parser.ts` | The mutually recursive descent terminates (measure: tokens left × 32 + level). Every token access is in bounds. Positions never move backwards. |
-| `sql.ts` `check` | Every expression it accepts is `valid` against the catalog. |
-| `sql.ts` `translationCorrect` | **For every well-formed database and every valid expression, the SQL query returns exactly the relational-algebra result:** the same rows, in the same order, under the same column names. The SQL side models SQL's name resolution, so an unknown or ambiguous column cannot slip through. |
+| `engine.ts` `compileProgram` | Every program it accepts gives an expression that is `valid` against the catalog, with one name per result column. |
+| `engine.ts` `compileCorrect` | **For every well-formed database and every valid expression, the SQL query returns exactly the relational-algebra result: the same rows (as a set), each row once, under the user's column names.** |
+
+The theorem covers σ, π, ρ, δ, τ, ×, ⋈, θ-joins, ⟕ ⟖ ⟗, ∪ ∩ −, ⋉ ⋊ ▷, ÷ and γ,
+and assignments, which the checker inlines (their meaning is substitution).
+The two semantics it relates:
+
+- `evalRA`: the textbook definitions, with SQL's conventions for NULL.
+  Conditions are three-valued, and only TRUE selects or matches.
+- `evalQuery`: the SQL fragment the translation emits. It models SQL's alias
+  and column-name resolution, correlated `EXISTS`, `DISTINCT`, `GROUP BY`
+  and the set operations.
+
+Comparisons, literals, scalar functions (`LOWER`, …) and aggregates are
+`extern`: both semantics use the same interpretation, so the theorem holds for
+every interpretation, SQLite's and PostgreSQL's alike. The one assumption made
+about them is an axiom: an aggregate's value depends on the multiset of its
+inputs, not their order (`aggregateIgnoresOrder`).
+
+The database must be well-formed: table names are distinct, column names
+within a table are distinct, and rows have the table's width. NULLs and
+repeated rows are allowed.
 
 ## What is trusted, and how it is tested
 
-- **The printer** (`print.ts`), which turns the SQL tree into text. Every
-  identifier is double-quoted with its exact catalog name, and every condition
-  is fully parenthesised.
+- **The printer** (`printSql.ts`), which turns the SQL tree into text.
 - **The SQL model** (`evalQuery`) compared with SQLite and PostgreSQL.
+- **Reading the catalog** (`getSchema`).
 - **`lsc`'s translation to Dafny, and Dafny itself.**
 
-`endToEnd.test.ts` runs the whole pipeline on both engines and compares the
-rows with `evalRA`, the verified semantics run as plain TypeScript.
-`lexer.test.ts` and `parser.test.ts` check that the new lexer and parser behave
-exactly like the engine's, on generated and mutated programs. The only
-intended difference is that γ follows `docs/ra-grammar.ebnf`.
-
-## Model assumptions
-
-- Values are whole numbers and text. NULLs are not modelled.
-- The database is well-formed: table names are distinct, column names within
-  a table are distinct, and rows have the table's width.
-- Text compares by UTF-16 code units. SQLite's default `BINARY` collation and
-  PostgreSQL's `C` collation compare by code point. The two orders differ only
-  between characters outside the Basic Multilingual Plane (such as emoji) and
-  U+E000–U+FFFF.
-- Names match with ASCII-only case folding, as in both engines: `ANSTÄLLD`
-  matches `anstÄlld` but not `anställd`.
+How they are tested:
+- `endToEnd.test.ts` runs generated expressions over every operator, in every
+  notation and with assignments, on both engines. It compares the rows with
+  the independent reference evaluator in `../raTestGen.ts`.
+- `grammar.test.ts` checks that the parser accepts exactly the language of
+  `docs/ra-grammar.ebnf`.
+- `../relationalAlgebra.test.ts` and `../lectureF5.test.ts` cover the
+  notations and the lecture's examples.
 
 ## Working on it
 
@@ -49,15 +60,15 @@ Install [Dafny 4.11](https://github.com/dafny-lang/dafny/releases/tag/v4.11.0)
 and put it on `PATH`, then:
 
 ```sh
-npx lsc check --backend=dafny                              # every file in LemmaScript-files.txt
-npx lsc regen --backend=dafny src/ra-engine/core/sql.ts    # after changing the TypeScript
+npx lsc check --backend=dafny --slow                          # everything in LemmaScript-files.txt
+npx lsc regen --backend=dafny src/ra-engine/core/engine.ts     # after changing the TypeScript
 ```
 
 - Never edit `*.dfy.gen`.
 - In `*.dfy`, add proofs only, never change generated lines; `lsc check`
-  enforces this, and bans `assume` and axioms.
+  enforces this, and bans `assume` and axioms. Longer proofs go in
+  `engine.proof.dfy` (`proof-files` in `lemmascript.json`).
 - After a TypeScript change, use `regen`, which merges the proofs. Don't
-  delete the `.dfy` and generate it afresh, or the proofs are lost.
-- Once any function in a file carries `//@ verify`, the whole file switches to
-  opt-in and unmarked functions are dropped from the model. `sql.ts` therefore
-  marks none.
+  delete a `.dfy` and generate it afresh, or the proofs are lost.
+- `engine.ts` takes about two minutes to verify. Batch mode skips files with a
+  time limit over 60 s unless `--slow` is given.

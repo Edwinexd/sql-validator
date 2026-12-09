@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-10 - Relational algebra: a proven engine
+Relational algebra is now translated to SQL by a new engine whose correctness is mathematically proven: for every valid expression, the SQL returns exactly the relation the expression denotes, each row once, on SQLite and PostgreSQL alike. Some results change slightly as a consequence. A result never contains the same row twice, even when a table does. Table and column names are matched the way the database matches them, and your own views can be used in expressions. Errors now name the column or table that is wrong, also when a name is ambiguous (Person.id or Student.id). Grouping without aggregates works without brackets (γ city (Person)), and empty or dangling γ subscripts are reported as errors.
+
 ## 2026-12-09 - Relational algebra: every example from the lecture slides
 Every relational algebra example in the lecture slides now works and gives the result shown on the slide, both typed and copied from the PDF. New: naming the result's columns in an assignment (Svar(Företag, Antal) ← …), grouping columns before the aggregation symbol (Company γ COUNT(Person) WORKS_AT), COUNT(*), A * B, NATURAL JOIN and DIFFERENCE, and the symbols ≠ ≤ ≥ and ƒ. Characters that PowerPoint's Symbol font leaves in copied text are understood. Fixed: tables and assignments with å, ä or ö in their names (ANSTÄLLD) failed on PostgreSQL, and a semi-join or anti-join on such a table could silently return every row.
 

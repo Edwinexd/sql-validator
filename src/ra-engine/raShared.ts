@@ -153,13 +153,6 @@ export function skipWs(code: string, i: number): number {
 export const IDENT_START = /[a-zA-Z_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]/;
 export const IDENT_CHAR = /[a-zA-Z0-9_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]/;
 
-const BARE_NAME = new RegExp(`^${IDENT_START.source}${IDENT_CHAR.source}*$`);
-
-/** Whether generated SQL is just a table or variable name, such as ANSTÄLLD */
-export function isBareName(sql: string): boolean {
-  return BARE_NAME.test(sql);
-}
-
 /**
  * A wrapper function that produces a styled HTML span.
  * Takes a semantic token type and the escaped text.
