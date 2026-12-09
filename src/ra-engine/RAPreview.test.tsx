@@ -81,3 +81,64 @@ describe("RAPreview component", () => {
     expect(screen.getByText("Person")).toBeTruthy();
   });
 });
+
+/** Text of every subscript in the rendered preview, in order */
+function subscripts(html: string): string[] {
+  const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
+  return Array.from(doc.querySelectorAll("sub")).map(s => s.textContent ?? "");
+}
+
+describe("renderRAPreview subscripts", () => {
+  it("renders a join condition as a subscript with or without a space before the bracket", () => {
+    expect(subscripts(renderRAPreview("A ⋈ [x = y] B"))).toEqual(["x = y"]);
+    expect(subscripts(renderRAPreview("A ⋈[x = y] B"))).toEqual(["x = y"]);
+    expect(subscripts(renderRAPreview("A ⋈\t[x = y] B"))).toEqual(["x = y"]);
+    expect(subscripts(renderRAPreview("A join [x = y] B"))).toEqual(["x = y"]);
+  });
+
+  // Mirrors the parser's "lecture lines pasted from Word" tests: implicit
+  // subscripts must render exactly like their bracketed equivalents.
+  const pairs: [string, string][] = [
+    ["σ ort = 'Solna' (Person)", "σ[ort = 'Solna'](Person)"],
+    ["π namn, adress (σ ort = 'Solna' (Person))", "π[namn, adress](σ[ort = 'Solna'](Person))"],
+    ["Person ⋈ Person.pnr = Student.pnr Student", "Person ⋈[Person.pnr = Student.pnr] Student"],
+    ["Person ⋈ Person.pnr = Student.pnr (Student)", "Person ⋈[Person.pnr = Student.pnr] (Student)"],
+    ["Person join Person.pnr = Student.pnr Student", "Person join[Person.pnr = Student.pnr] Student"],
+    ["Person ⟕ Person.pnr = Student.pnr Student", "Person ⟕[Person.pnr = Student.pnr] Student"],
+    ["σ (ålder > 20 OR ort = 'Solna') (Person)", "σ[(ålder > 20 OR ort = 'Solna')](Person)"],
+    ["A ← σ ort = 'Solna' (Person)\nπ namn (A ⋈ Student)", "A ← σ[ort = 'Solna'](Person)\nπ[namn](A ⋈ Student)"],
+    ["ρ P (Person)", "ρ[P](Person)"],
+    ["ρ P(a, b) (Person)", "ρ[P(a, b)](Person)"],
+  ];
+
+  it.each(pairs)("%s renders like its bracketed form", (implicit, bracketed) => {
+    const expected = subscripts(renderRAPreview(bracketed));
+    expect(expected.length).toBeGreaterThan(0);
+    expect(subscripts(renderRAPreview(implicit))).toEqual(expected);
+  });
+
+  it.each([["no-break spaces", " "], ["tabs", "\t"]])("renders implicit subscripts separated by %s", (_name, sep) => {
+    for (const [implicit, bracketed] of pairs) {
+      const spaced = implicit.split(/('[^']*')/).map((p, i) => i % 2 ? p : p.replace(/ /g, sep)).join("");
+      const normalise = (subs: string[]) => subs.map(s => s.replace(/\s+/g, " "));
+      expect(normalise(subscripts(renderRAPreview(spaced)))).toEqual(subscripts(renderRAPreview(bracketed)));
+    }
+  });
+
+  it("does not turn a natural join operand or a following operator into a subscript", () => {
+    expect(subscripts(renderRAPreview("R ⋈ S"))).toEqual([]);
+    expect(subscripts(renderRAPreview("R ⋈ S ∪ T"))).toEqual([]);
+    expect(subscripts(renderRAPreview("π namn (A ⋈ Student)"))).toEqual(["namn"]);
+    expect(subscripts(renderRAPreview("R ∪ _tmp"))).toEqual([]);
+    expect(subscripts(renderRAPreview("σ (Person)"))).toEqual([]);
+  });
+
+  it("normalises pasted look-alike characters like the parser", () => {
+    const html = renderRAPreview("Π namn Σ ort = ‘Solna’ (Person ⨝ Student) ∖ R");
+    expect(html).toContain("π");
+    expect(html).toContain("σ");
+    expect(html).toContain("⋈");
+    expect(html).toContain("−");
+    expect(subscripts(html)).toEqual(["namn", "ort = 'Solna'"]);
+  });
+});

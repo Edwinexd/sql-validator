@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-09 - Relational algebra: lecture notation and assignments
+Assignments (A ← …) now work with every operator, so you can split long answers into steps. Previously a natural join, difference, division or semi-join on an assigned variable failed with "Table 'A' does not exist". Expressions can now continue over several lines, and statements are separated by starting a new assignment or with a semicolon. Lecture notation pasted from Word now works without brackets, including theta joins (Person ⋈ Person.id = Student.id Student), conditions in parentheses (σ (age > 20 OR city = 'York') (Person)) and renaming a relation (ρ P (Person)). Symbols from Word such as ⨝, Π, Σ, ∖, ⟵ and curly quotes are understood. The preview shows these subscripts the same way as bracketed ones, the reference now leads with lecture notation, and relational algebra also works with the PostgreSQL engine.
+
 ## 2026-06-14 - PostgreSQL engine
 You can now choose between SQLite and PostgreSQL in the menu above the schema. PostgreSQL gives proper data types. The editor also gained autocomplete for table and column names.
 

@@ -6,6 +6,7 @@ import { StreamLanguage, type StreamParser } from "@codemirror/language";
 import {
   UNARY_SYMBOLS, BINARY_SYMBOLS, UNARY_KEYWORDS, BINARY_KEYWORDS,
   LOGIC_KEYWORDS, IDENT_START, IDENT_CHAR,
+  QUOTE_CHARS,
 } from "./raShared";
 
 interface RAState {
@@ -67,10 +68,10 @@ const raParser: StreamParser<RAState> = {
     }
 
     // String literals
-    if (ch === "'") {
+    if (QUOTE_CHARS.has(ch)) {
       stream.next();
       while (!stream.eol()) {
-        if (stream.next() === "'") break;
+        if (QUOTE_CHARS.has(stream.next()!)) break;
       }
       return "string";
     }

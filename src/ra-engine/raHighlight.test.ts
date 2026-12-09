@@ -28,6 +28,9 @@ describe("RA highlighter character preservation", () => {
     "PI _name, person_id Person",
     "A <- σ[age > 20](Person)\nπ[name](A)",
     "-- comment\nPerson",
+    "Π namn Σ ort = ‘Solna’ (Person ⨝ Student) ∖ R",
+    "σ ort = “Solna” (Person)",
+    "A ⟵ π\u200B namn\u00A0(Person)",
     "Person ⋈ Student",
     "Person |X| Student",
     "Person |><| Student",
@@ -170,5 +173,19 @@ describe("RA preview", () => {
     const html = renderRAPreview("PI _name, person_id Person");
     expect(html).toMatch(/<sub[^>]*>.*_name.*person_id.*<\/sub>/);
     expect(html).not.toMatch(/opacity/);
+  });
+});
+
+describe("RA highlighter look-alike characters", () => {
+  it("colours pasted operator aliases like the canonical symbols", () => {
+    const html = highlightRA("Π a Σ b = 1 (R ⨝ S ∖ T)\nA ⟵ R");
+    for (const ch of ["Π", "Σ", "⨝", "∖", "⟵"]) {
+      expect(html).toContain(`#7c3aed;">${ch}<`);
+    }
+  });
+
+  it("colours strings delimited by curly quotes", () => {
+    expect(highlightRA("σ ort = ‘Solna’ (P)")).toContain("#059669;\">‘Solna’<");
+    expect(highlightRA("σ ort = “Solna” (P)")).toContain("#059669;\">“Solna”<");
   });
 });

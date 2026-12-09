@@ -21,6 +21,9 @@ import { useState } from "react";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { useLanguage } from "../i18n/context";
 
+/** An operator symbol in the reference's examples */
+const OP = (text: string) => <span className="text-purple-600 dark:text-purple-400">{text}</span>;
+
 const RAReference = () => {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
@@ -39,6 +42,8 @@ const RAReference = () => {
             <h2 className="text-xl font-bold">{t("raReference")}</h2>
           </div>
           <div className="space-y-5 text-sm">
+            <p className="text-gray-700 dark:text-gray-300">{t("raIntro")}</p>
+
             {/* Unary Operators */}
             <section>
               <h3 className="font-semibold text-base mb-2">{t("raUnaryOps")}</h3>
@@ -53,32 +58,32 @@ const RAReference = () => {
                 <tbody className="font-mono">
                   <tr className="border-b dark:border-slate-700">
                     <td className="py-1.5 pr-3">σ / sigma</td>
-                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">σ[age &gt; 20](R)</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">σ age &gt; 20 (R)</td>
                     <td className="py-1.5 font-sans">{t("raDescSelection")}</td>
                   </tr>
                   <tr className="border-b dark:border-slate-700">
                     <td className="py-1.5 pr-3">π / pi</td>
-                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">π[name, city](R)</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">π name, city (R)</td>
                     <td className="py-1.5 font-sans">{t("raDescProjection")}</td>
                   </tr>
                   <tr className="border-b dark:border-slate-700">
                     <td className="py-1.5 pr-3">ρ / rho</td>
-                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">ρ[old→new](R)</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">ρ S (R)<br />ρ S(a, b) (R)<br />ρ old→new (R)</td>
                     <td className="py-1.5 font-sans">{t("raDescRename")}</td>
                   </tr>
                   <tr className="border-b dark:border-slate-700">
                     <td className="py-1.5 pr-3">γ / gamma</td>
-                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">γ[city; COUNT(id)](R)</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">γ city; COUNT(id) (R)</td>
                     <td className="py-1.5 font-sans">{t("raDescGroup")}</td>
                   </tr>
                   <tr className="border-b dark:border-slate-700">
                     <td className="py-1.5 pr-3">τ / tau</td>
-                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">τ[name](R)</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">τ name (R)</td>
                     <td className="py-1.5 font-sans">{t("raDescSort")}</td>
                   </tr>
                   <tr>
                     <td className="py-1.5 pr-3">δ / delta</td>
-                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">δ(R)</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">δ (R)</td>
                     <td className="py-1.5 font-sans">{t("raDescDistinct")}</td>
                   </tr>
                 </tbody>
@@ -109,7 +114,7 @@ const RAReference = () => {
                   </tr>
                   <tr className="border-b dark:border-slate-700">
                     <td className="py-1.5 pr-3">⋈ / join</td>
-                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">R ⋈[R.id = S.id] S</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">R ⋈ R.id = S.id S</td>
                     <td className="py-1.5 font-sans">{t("raDescThetaJoin")}</td>
                   </tr>
                   <tr className="border-b dark:border-slate-700">
@@ -136,26 +141,27 @@ const RAReference = () => {
               </table>
             </section>
 
-            {/* Notation */}
-            <section>
-              <h3 className="font-semibold text-base mb-2">{t("raNotation")}</h3>
-              <div className="space-y-1.5 font-mono text-xs bg-slate-50 dark:bg-slate-800 rounded-md p-3">
-                <p><span className="text-purple-600 dark:text-purple-400">σ</span>[cond](R) <span className="font-sans text-gray-500">{t("raNoteBrackets")}</span></p>
-                <p><span className="text-purple-600 dark:text-purple-400">σ</span>{"{cond}"}(R) <span className="font-sans text-gray-500">{t("raNoteCurly")}</span></p>
-                <p><span className="text-purple-600 dark:text-purple-400">σ</span>{"_{cond}"}(R) <span className="font-sans text-gray-500">{t("raNoteLaTeX")}</span></p>
-                <p><span className="text-purple-600 dark:text-purple-400">σ</span> cond (R) <span className="font-sans text-gray-500">{t("raNoteImplicit")}</span></p>
-                <p><span className="text-purple-600 dark:text-purple-400">π</span>[cols] <span className="text-purple-600 dark:text-purple-400">σ</span>[cond] R <span className="font-sans text-gray-500">{t("raNoteChain")}</span></p>
-              </div>
-            </section>
-
             {/* Assignment */}
             <section>
               <h3 className="font-semibold text-base mb-2">{t("raAssignment")}</h3>
               <div className="font-mono text-xs bg-slate-50 dark:bg-slate-800 rounded-md p-3 space-y-1.5">
-                <p>A <span className="text-purple-600 dark:text-purple-400">&lt;-</span> <span className="text-purple-600 dark:text-purple-400">σ</span>[age &gt; 20](Person)</p>
-                <p>B <span className="text-purple-600 dark:text-purple-400">&lt;-</span> <span className="text-purple-600 dark:text-purple-400">π</span>[name](A)</p>
+                <pre className="whitespace-pre">A {OP("←")} {OP("σ")} age &gt; 20 (Person){"\n"}B {OP("←")} {OP("π")} name, city{"\n"}      (A {OP("⋈")} Student)</pre>
                 <p className="font-sans text-gray-500 text-xs">{t("raNoteAssignment")}</p>
               </div>
+            </section>
+
+            {/* Notation */}
+            <section>
+              <h3 className="font-semibold text-base mb-2">{t("raNotation")}</h3>
+              <div className="space-y-1.5 font-mono text-xs bg-slate-50 dark:bg-slate-800 rounded-md p-3">
+                <p>{OP("σ")} cond (R) <span className="font-sans text-gray-500">{t("raNoteImplicit")}</span></p>
+                <p>{OP("σ")}[cond](R) <span className="font-sans text-gray-500">{t("raNoteBrackets")}</span></p>
+                <p>{OP("σ")}{"{cond}"}(R) <span className="font-sans text-gray-500">{t("raNoteCurly")}</span></p>
+                <p>{OP("σ")}{"_{cond}"}(R) <span className="font-sans text-gray-500">{t("raNoteLaTeX")}</span></p>
+                <p>{OP("π")} cols {OP("σ")} cond R <span className="font-sans text-gray-500">{t("raNoteChain")}</span></p>
+                <p className="font-sans text-gray-500 pt-1">{t("raNotePaste")}</p>
+              </div>
+              <p className="mt-2 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 px-3 py-2">{t("raNoteHandIn")}</p>
             </section>
 
             {/* Conditions */}
@@ -163,7 +169,7 @@ const RAReference = () => {
               <h3 className="font-semibold text-base mb-2">{t("raConditions")}</h3>
               <div className="font-mono text-xs bg-slate-50 dark:bg-slate-800 rounded-md p-3 space-y-1.5">
                 <p>age &gt; 20 <span className="text-blue-600">AND</span> city = <span className="text-green-600">&apos;York&apos;</span></p>
-                <p>age &gt; 20 <span className="text-blue-600">OR</span> age &lt; 10</p>
+                <p>(age &gt; 20 <span className="text-blue-600">OR</span> age &lt; 10)</p>
                 <p><span className="text-blue-600">NOT</span> active = 1</p>
                 <p className="font-sans text-gray-500 text-xs">{t("raNoteComparison")}</p>
               </div>

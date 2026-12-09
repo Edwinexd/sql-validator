@@ -4,6 +4,7 @@ import {
   extractBracketContent,
   extractImplicitSubscript,
   highlightSubContent,
+  normalizeRA,
   skipWs,
 } from "./raShared";
 
@@ -43,5 +44,23 @@ describe("RA shared helpers", () => {
     expect(extractImplicitSubscript("Person", 0, -1)).toEqual([0, null]);
     expect(extractImplicitSubscript(" (Person)", 1, 0)).toEqual([1, null]);
     expect(extractImplicitSubscript("", 0, -1)).toEqual([0, null]);
+  });
+});
+
+describe("normalizeRA", () => {
+  it("maps look-alike symbols, curly quotes and no-break spaces to canonical characters", () => {
+    expect(normalizeRA("Π a Σ b = ‘x’ (R ⨝ S) ∖ T")).toBe("π a σ b = 'x' (R ⋈ S) − T");
+    expect(normalizeRA("c = “y”")).toBe("c = 'y'");
+    expect(normalizeRA("A ⟵ R")).toBe("A ← R");
+    expect(normalizeRA("π\u00A0a\u202F(R)")).toBe("π a (R)");
+  });
+
+  it("strips zero-width characters", () => {
+    expect(normalizeRA("\uFEFFπ\u200B[a]\u200C(R\u200D)")).toBe("π[a](R)");
+  });
+
+  it("skips tabs as well as spaces, but not line breaks", () => {
+    expect(skipWs(" \t x", 0)).toBe(3);
+    expect(skipWs("\nx", 0)).toBe(0);
   });
 });

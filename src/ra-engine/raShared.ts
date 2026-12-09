@@ -21,9 +21,44 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
  * Shared constants and utilities for RA highlighting and preview rendering.
  */
 
-// RA operator symbol sets
-export const UNARY_SYMBOLS = new Set(["σ", "π", "ρ", "γ", "τ", "δ"]);
-export const BINARY_SYMBOLS = new Set(["×", "⋈", "∪", "∩", "−", "÷", "⟕", "⟖", "⟗", "⋉", "⋊", "▷", "←"]);
+/**
+ * Look-alike characters that commonly arrive when RA is pasted from Word,
+ * lecture slides or other editors, mapped to the canonical character the
+ * engine understands. Every entry maps one character to one character.
+ */
+export const SYMBOL_ALIASES: Record<string, string> = {
+  "⨝": "⋈", // U+2A1D JOIN
+  "∖": "−", // U+2216 SET MINUS
+  "Π": "π", // capital pi
+  "Σ": "σ", // capital sigma
+  "⟵": "←", // U+27F5 LONG LEFTWARDS ARROW
+  "‘": "'", "’": "'", // curly single quotes
+  "“": "'", "”": "'", // curly double quotes
+  "\u00A0": " ", "\u202F": " ", // no-break spaces
+};
+
+/** Zero-width characters that are invisible in editors and must be ignored */
+const ZERO_WIDTH = /\u200B|\u200C|\u200D|\uFEFF/g;
+
+/** Characters accepted as string-literal delimiters (before normalisation) */
+export const QUOTE_CHARS = new Set(["'", "‘", "’", "“", "”"]);
+
+/**
+ * Normalise pasted RA text: map look-alike symbols and curly quotes to their
+ * canonical form and strip zero-width characters. Used by the parser and the
+ * preview so both see the same input.
+ */
+export function normalizeRA(input: string): string {
+  let out = "";
+  for (const ch of input.replace(ZERO_WIDTH, "")) {
+    out += SYMBOL_ALIASES[ch] ?? ch;
+  }
+  return out;
+}
+
+// RA operator symbol sets (aliases included so highlighting matches parsing)
+export const UNARY_SYMBOLS = new Set(["σ", "π", "ρ", "γ", "τ", "δ", "Σ", "Π"]);
+export const BINARY_SYMBOLS = new Set(["×", "⋈", "⨝", "∪", "∩", "−", "∖", "÷", "⟕", "⟖", "⟗", "⋉", "⋊", "▷", "←", "⟵"]);
 
 // RA keyword sets (lowercase)
 export const UNARY_KEYWORDS = new Set([
@@ -72,9 +107,9 @@ export function esc(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-/** Skip whitespace (spaces only) */
+/** Skip horizontal whitespace (spaces and tabs, not newlines) */
 export function skipWs(code: string, i: number): number {
-  while (i < code.length && code[i] === " ") i++;
+  while (i < code.length && (code[i] === " " || code[i] === "\t")) i++;
   return i;
 }
 

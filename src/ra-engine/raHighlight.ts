@@ -27,7 +27,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 import {
   UNARY_SYMBOLS, BINARY_SYMBOLS, UNARY_KEYWORDS, BINARY_KEYWORDS,
-  LOGIC_KEYWORDS, IDENT_START, IDENT_CHAR, esc,
+  LOGIC_KEYWORDS, IDENT_START, IDENT_CHAR, QUOTE_CHARS, esc,
 } from "./raShared";
 
 // Only color/opacity — never font-weight/size which affect character width
@@ -134,9 +134,9 @@ export function highlightRA(code: string, dark = false): string {
     }
 
     // ── String literals ──
-    if (code[i] === "'") {
+    if (QUOTE_CHARS.has(code[i])) {
       let end = i + 1;
-      while (end < code.length && code[end] !== "'") end++;
+      while (end < code.length && !QUOTE_CHARS.has(code[end])) end++;
       if (end < code.length) end++; // include closing quote
       result.push(span(S.str, code.slice(i, end)));
       i = end;

@@ -2,6 +2,9 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import initSqlJs, { type Database } from "sql.js";
 import { raToSQL, RAError } from "./relationalAlgebra";
 import { SqliteEngine } from "../database/sqliteEngine";
+import { PgliteEngine } from "../database/pgliteEngine";
+import { PGlite } from "@electric-sql/pglite";
+import type { DatabaseEngine } from "../database/types";
 
 // ─── Helper ─────────────────────────────────────────────────────────────────
 
@@ -31,46 +34,46 @@ describe("table references", () => {
 describe("selection (σ)", () => {
   it("should transpile σ with Unicode symbol", async () => {
     expect(norm(await raToSQL("σ[age > 20](Person)"))).toBe(
-      norm("SELECT * FROM (Person) WHERE age > 20")
+      norm("SELECT * FROM Person WHERE age > 20")
     );
   });
 
   it("should transpile sigma keyword", async () => {
     expect(norm(await raToSQL("sigma[age > 20](Person)"))).toBe(
-      norm("SELECT * FROM (Person) WHERE age > 20")
+      norm("SELECT * FROM Person WHERE age > 20")
     );
   });
 
   it("should transpile select keyword", async () => {
     expect(norm(await raToSQL("select[age > 20](Person)"))).toBe(
-      norm("SELECT * FROM (Person) WHERE age > 20")
+      norm("SELECT * FROM Person WHERE age > 20")
     );
   });
 
   it("should handle string comparison", async () => {
     expect(norm(await raToSQL("σ[name = 'Alice'](Person)"))).toBe(
-      norm("SELECT * FROM (Person) WHERE name = 'Alice'")
+      norm("SELECT * FROM Person WHERE name = 'Alice'")
     );
   });
 
   it("should handle compound conditions with AND/OR", async () => {
     const sql = await raToSQL("σ[age > 20 and name = 'Alice'](Person)");
     expect(norm(sql)).toBe(
-      norm("SELECT * FROM (Person) WHERE (age > 20 AND name = 'Alice')")
+      norm("SELECT * FROM Person WHERE (age > 20 AND name = 'Alice')")
     );
   });
 
   it("should handle NOT condition", async () => {
     const sql = await raToSQL("σ[not age > 20](Person)");
     expect(norm(sql)).toBe(
-      norm("SELECT * FROM (Person) WHERE NOT (age > 20)")
+      norm("SELECT * FROM Person WHERE NOT (age > 20)")
     );
   });
 
   it("should handle table.column references in conditions", async () => {
     const sql = await raToSQL("σ[Person.age > 20](Person)");
     expect(norm(sql)).toBe(
-      norm("SELECT * FROM (Person) WHERE Person.age > 20")
+      norm("SELECT * FROM Person WHERE Person.age > 20")
     );
   });
 
@@ -93,7 +96,7 @@ describe("selection (σ)", () => {
   it("should handle function calls in conditions", async () => {
     const sql = await raToSQL("σ[YEAR(startDate) = 2024](CourseInstance)");
     expect(norm(sql)).toBe(
-      norm("SELECT * FROM (CourseInstance) WHERE YEAR(startDate) = 2024")
+      norm("SELECT * FROM CourseInstance WHERE YEAR(startDate) = 2024")
     );
   });
 });
@@ -103,25 +106,25 @@ describe("selection (σ)", () => {
 describe("projection (π)", () => {
   it("should transpile π with Unicode", async () => {
     expect(norm(await raToSQL("π[name, age](Person)"))).toBe(
-      norm("SELECT DISTINCT name, age FROM (Person)")
+      norm("SELECT DISTINCT name, age FROM Person")
     );
   });
 
   it("should transpile pi keyword", async () => {
     expect(norm(await raToSQL("pi[name](Person)"))).toBe(
-      norm("SELECT DISTINCT name FROM (Person)")
+      norm("SELECT DISTINCT name FROM Person")
     );
   });
 
   it("should transpile project keyword", async () => {
     expect(norm(await raToSQL("project[name, city](Person)"))).toBe(
-      norm("SELECT DISTINCT name, city FROM (Person)")
+      norm("SELECT DISTINCT name, city FROM Person")
     );
   });
 
   it("should handle table.column references", async () => {
     expect(norm(await raToSQL("π[Person.name](Person)"))).toBe(
-      norm("SELECT DISTINCT Person.name FROM (Person)")
+      norm("SELECT DISTINCT Person.name FROM Person")
     );
   });
 });
@@ -131,20 +134,20 @@ describe("projection (π)", () => {
 describe("rename (ρ)", () => {
   it("should transpile ρ with Unicode arrow", async () => {
     expect(norm(await raToSQL("ρ[name→fullName](Person)"))).toBe(
-      norm("SELECT name AS fullName FROM (Person)")
+      norm("SELECT name AS fullName FROM Person")
     );
   });
 
   it("should transpile rho with ASCII arrow", async () => {
     expect(norm(await raToSQL("rho[name->fullName](Person)"))).toBe(
-      norm("SELECT name AS fullName FROM (Person)")
+      norm("SELECT name AS fullName FROM Person")
     );
   });
 
   it("should handle multiple rename mappings", async () => {
     const sql = await raToSQL("ρ[name→fullName, age→years](Person)");
     expect(norm(sql)).toBe(
-      norm("SELECT name AS fullName, age AS years FROM (Person)")
+      norm("SELECT name AS fullName, age AS years FROM Person")
     );
   });
 });
@@ -403,19 +406,19 @@ describe("division (÷)", () => {
 describe("distinct (δ)", () => {
   it("should transpile δ", async () => {
     expect(norm(await raToSQL("δ(Person)"))).toBe(
-      norm("SELECT DISTINCT * FROM (Person)")
+      norm("SELECT DISTINCT * FROM Person")
     );
   });
 
   it("should transpile delta keyword", async () => {
     expect(norm(await raToSQL("delta(Person)"))).toBe(
-      norm("SELECT DISTINCT * FROM (Person)")
+      norm("SELECT DISTINCT * FROM Person")
     );
   });
 
   it("should transpile distinct keyword", async () => {
     expect(norm(await raToSQL("distinct(Person)"))).toBe(
-      norm("SELECT DISTINCT * FROM (Person)")
+      norm("SELECT DISTINCT * FROM Person")
     );
   });
 });
@@ -426,14 +429,14 @@ describe("sorting (τ)", () => {
   it("should transpile τ with single column", async () => {
     const sql = await raToSQL("τ[name](Person)");
     expect(norm(sql)).toBe(
-      norm("SELECT * FROM (Person) ORDER BY name")
+      norm("SELECT * FROM Person ORDER BY name")
     );
   });
 
   it("should transpile τ with DESC", async () => {
     const sql = await raToSQL("τ[age DESC](Person)");
     expect(norm(sql)).toBe(
-      norm("SELECT * FROM (Person) ORDER BY age DESC")
+      norm("SELECT * FROM Person ORDER BY age DESC")
     );
   });
 
@@ -626,7 +629,7 @@ describe("multi-line and assignments", () => {
     // No regression — single-line without assignment should work as before
     expect(await raToSQL("Person")).toBe("Person");
     expect(norm(await raToSQL("π[name](Person)"))).toBe(
-      norm("SELECT DISTINCT name FROM (Person)")
+      norm("SELECT DISTINCT name FROM Person")
     );
   });
 
@@ -669,25 +672,25 @@ describe("multi-line and assignments", () => {
 describe("curly braces (LaTeX-style)", () => {
   it("should support σ_{condition}(R)", async () => {
     expect(norm(await raToSQL("σ_{age > 20}(Person)"))).toBe(
-      norm("SELECT * FROM (Person) WHERE age > 20")
+      norm("SELECT * FROM Person WHERE age > 20")
     );
   });
 
   it("should support π_{cols}(R)", async () => {
     expect(norm(await raToSQL("π_{name, city}(Person)"))).toBe(
-      norm("SELECT DISTINCT name, city FROM (Person)")
+      norm("SELECT DISTINCT name, city FROM Person")
     );
   });
 
   it("should support ρ_{old→new}(R)", async () => {
     expect(norm(await raToSQL("ρ_{name→fullName}(Person)"))).toBe(
-      norm("SELECT name AS fullName FROM (Person)")
+      norm("SELECT name AS fullName FROM Person")
     );
   });
 
   it("should support curly braces without underscore", async () => {
     expect(norm(await raToSQL("σ{age > 20}(Person)"))).toBe(
-      norm("SELECT * FROM (Person) WHERE age > 20")
+      norm("SELECT * FROM Person WHERE age > 20")
     );
   });
 
@@ -701,31 +704,31 @@ describe("curly braces (LaTeX-style)", () => {
 describe("implicit subscripts (no brackets)", () => {
   it("should support σ condition (R)", async () => {
     expect(norm(await raToSQL("σ age > 20 (Person)"))).toBe(
-      norm("SELECT * FROM (Person) WHERE age > 20")
+      norm("SELECT * FROM Person WHERE age > 20")
     );
   });
 
   it("should support π cols (R)", async () => {
     expect(norm(await raToSQL("π name, city (Person)"))).toBe(
-      norm("SELECT DISTINCT name, city FROM (Person)")
+      norm("SELECT DISTINCT name, city FROM Person")
     );
   });
 
   it("should support sigma condition (R) with keyword", async () => {
     expect(norm(await raToSQL("sigma age > 20 (Person)"))).toBe(
-      norm("SELECT * FROM (Person) WHERE age > 20")
+      norm("SELECT * FROM Person WHERE age > 20")
     );
   });
 
   it("should support pi cols (R) with keyword", async () => {
     expect(norm(await raToSQL("pi name (Person)"))).toBe(
-      norm("SELECT DISTINCT name FROM (Person)")
+      norm("SELECT DISTINCT name FROM Person")
     );
   });
 
   it("should support ρ old→new (R) implicit", async () => {
     expect(norm(await raToSQL("ρ name→fullName (Person)"))).toBe(
-      norm("SELECT name AS fullName FROM (Person)")
+      norm("SELECT name AS fullName FROM Person")
     );
   });
 
@@ -761,13 +764,13 @@ describe("implicit subscripts (no brackets)", () => {
 describe("parenthesis-free syntax", () => {
   it("should allow σ[cond] Table without parens", async () => {
     expect(norm(await raToSQL("σ[age > 20] Person"))).toBe(
-      norm("SELECT * FROM (Person) WHERE age > 20")
+      norm("SELECT * FROM Person WHERE age > 20")
     );
   });
 
   it("should allow π[cols] Table without parens", async () => {
     expect(norm(await raToSQL("π[name] Person"))).toBe(
-      norm("SELECT DISTINCT name FROM (Person)")
+      norm("SELECT DISTINCT name FROM Person")
     );
   });
 
@@ -1422,5 +1425,260 @@ describe("SQLite execution", () => {
     const res = await execRA("X ← Person ⋈ Student\nX ← σ[age > 20](X)\nX ← π[name](X)");
     expect(res[0].values.length).toBe(1);
     expect(res[0].values[0]).toContain("Alice");
+  });
+});
+
+// ─── Lecture notation, assignment and multi-line input on both engines ─────
+// Every expression here is converted and executed against a real SQLite and a
+// real PostgreSQL (PGlite) database, so generated SQL must be valid in both.
+
+const LECTURE_SCHEMA = `
+  CREATE TABLE Person (pnr INTEGER PRIMARY KEY, namn TEXT, adress TEXT, ort TEXT, ålder INTEGER);
+  INSERT INTO Person VALUES (1, 'Anna', 'Gatan 1', 'Solna', 25);
+  INSERT INTO Person VALUES (2, 'Bo', 'Vägen 2', 'Kista', 19);
+  INSERT INTO Person VALUES (3, 'Cia', 'Torget 3', 'Solna', 18);
+  INSERT INTO Person VALUES (4, 'Dan', 'Allén 4', 'Täby', 40);
+  CREATE TABLE Student (pnr INTEGER PRIMARY KEY, program TEXT);
+  INSERT INTO Student VALUES (1, 'DSV');
+  INSERT INTO Student VALUES (2, 'DSV');
+  INSERT INTO Student VALUES (3, 'SU');
+  CREATE TABLE Kurs (pnr INTEGER, kurs TEXT);
+  INSERT INTO Kurs VALUES (1, 'DB');
+  INSERT INTO Kurs VALUES (1, 'Prog');
+  INSERT INTO Kurs VALUES (2, 'DB');
+  INSERT INTO Kurs VALUES (3, 'Prog');
+  CREATE TABLE Obligatorisk (kurs TEXT);
+  INSERT INTO Obligatorisk VALUES ('DB');
+  INSERT INTO Obligatorisk VALUES ('Prog');
+`;
+
+/** The lecture-notation examples students paste from Word (subscripts become plain text) */
+const LECTURE_LINES: { expr: string; rows: number; firstColumn?: unknown[] }[] = [
+  { expr: "σ ort = 'Solna' (Person)", rows: 2 },
+  { expr: "π namn, adress (σ ort = 'Solna' (Person))", rows: 2, firstColumn: ["Anna", "Cia"] },
+  { expr: "Person ⋈ Person.pnr = Student.pnr Student", rows: 3 },
+  { expr: "σ (ålder > 20 OR ort = 'Solna') (Person)", rows: 3 },
+  { expr: "A ← σ ort = 'Solna' (Person)\nπ namn (A ⋈ Student)", rows: 2, firstColumn: ["Anna", "Cia"] },
+];
+
+/** Replace the spaces between tokens (not inside string literals) with another separator */
+function withSeparator(expr: string, sep: string): string {
+  return expr.split(/('[^']*')/).map((part, i) => i % 2 === 1 ? part : part.replace(/ /g, sep)).join("");
+}
+
+describe.each(["sqlite", "postgresql"] as const)("lecture notation executed on %s", (engineName) => {
+  let engine: DatabaseEngine;
+
+  beforeAll(async () => {
+    if (engineName === "sqlite") {
+      const SQL = await initSqlJs();
+      const db = new SQL.Database();
+      db.run(LECTURE_SCHEMA);
+      engine = new SqliteEngine(db);
+    } else {
+      const pg = new PGlite();
+      await pg.exec(LECTURE_SCHEMA);
+      engine = new PgliteEngine(pg);
+    }
+  }, 30_000);
+
+  afterAll(async () => {
+    await engine.close();
+  });
+
+  /** Convert RA to SQL, execute it, and return the result (columns lower-cased) */
+  async function run(expr: string): Promise<{ columns: string[]; values: unknown[][] }> {
+    const res = await engine.exec(await raToSQL(expr, engine));
+    const last = res[res.length - 1];
+    return last ? { columns: last.columns.map(c => c.toLowerCase()), values: last.values } : { columns: [], values: [] };
+  }
+
+  async function firstColumn(expr: string): Promise<unknown[]> {
+    return (await run(expr)).values.map(r => r[0]).sort();
+  }
+
+  // ── Assignment followed by operators that need column names ──
+
+  describe("assignment with column-resolving operators", () => {
+    const SOLNA = "A ← σ ort = 'Solna' (Person)\nS ← π pnr (σ program = 'DSV' (Student))\n";
+
+    it.each([
+      ["⋈ natural join", "π namn (A ⋈ Student)", ["Anna", "Cia"]],
+      ["− difference", "π pnr (A) − S", [3]],
+      ["∪ union", "π pnr (A) ∪ S", [1, 2, 3]],
+      ["∩ intersection", "π pnr (A) ∩ S", [1]],
+      ["⋉ left semi-join", "π namn (A ⋉ S)", ["Anna"]],
+      ["⋊ right semi-join", "π namn (S ⋊ A)", ["Anna"]],
+      ["▷ anti-join", "π namn (A ▷ S)", ["Cia"]],
+      ["⋈ theta join", "π namn (A ⋈ A.pnr = Student.pnr Student)", ["Anna", "Cia"]],
+      ["× cross product", "π namn (σ pnr = sp (A × ρ pnr→sp (S)))", ["Anna"]],
+    ])("%s", async (_name, result, expected) => {
+      expect(await firstColumn(SOLNA + result)).toEqual(expected);
+    });
+
+    it("÷ division of two assigned variables", async () => {
+      expect(await firstColumn("K ← Kurs\nO ← Obligatorisk\nK ÷ O")).toEqual([1]);
+    });
+
+    it("chain of assignments that join an assigned variable", async () => {
+      expect(await firstColumn("A ← σ ort = 'Solna' (Person)\nB ← A ⋈ Student\nπ namn (B)")).toEqual(["Anna", "Cia"]);
+    });
+
+    it("reassigned variable that is later joined", async () => {
+      expect(await firstColumn("A ← Person\nA ← σ ort = 'Solna' (A)\nπ namn (A ⋈ Student)")).toEqual(["Anna", "Cia"]);
+    });
+
+    it("natural join of two assigned variables, both with brackets", async () => {
+      expect(await firstColumn("A ← σ[ort = 'Solna'](Person)\nB ← π[pnr, program](Student)\nπ[namn](A ⋈ B)")).toEqual(["Anna", "Cia"]);
+    });
+
+    it("reports a real missing table, not an assigned variable", async () => {
+      await expect(run("A ← Person\nπ namn (A ⋈ Saknas)")).rejects.toThrow();
+    });
+  });
+
+  // ── Expressions spanning several lines ──
+
+  describe("multi-line expressions", () => {
+    it("line break inside parentheses", async () => {
+      expect(await firstColumn("π namn (\n  σ ålder > 20 (Person))")).toEqual(["Anna", "Dan"]);
+    });
+
+    it("line break before a binary operator", async () => {
+      expect(await firstColumn("π namn (σ ort = 'Solna' (Person))\n∪ π namn (σ ort = 'Täby' (Person))")).toEqual(["Anna", "Cia", "Dan"]);
+    });
+
+    it("line break after a binary operator and after ←", async () => {
+      expect(await firstColumn("A ←\n  σ ort = 'Solna' (Person)\nπ namn (A ⋈\n  Student)")).toEqual(["Anna", "Cia"]);
+    });
+
+    it("line break inside brackets", async () => {
+      expect(await firstColumn("π[namn](σ[ort = 'Solna'\n  and ålder > 20](Person))")).toEqual(["Anna"]);
+    });
+
+    it("line break before 'and' in an implicit condition", async () => {
+      expect(await firstColumn("π namn (σ ort = 'Solna'\n  and ålder > 20 (Person))")).toEqual(["Anna"]);
+    });
+
+    it("binary operator at the end of a line", async () => {
+      expect(await firstColumn("π namn (σ ort = 'Solna' (Person)) ∪\nπ namn (σ ort = 'Täby' (Person))")).toEqual(["Anna", "Cia", "Dan"]);
+    });
+
+    it("implicit subscript with its operand on the next line", async () => {
+      expect(await firstColumn("π namn σ ort = 'Solna'\n  (Person)")).toEqual(["Anna", "Cia"]);
+    });
+
+    it("implicit column list and join condition spread over lines", async () => {
+      const res = await run("π namn,\n  program\n  (Person ⋈ Person.pnr =\n    Student.pnr\n  Student)");
+      expect(res.columns).toEqual(["namn", "program"]);
+      expect(res.values.length).toBe(3);
+    });
+
+    it("multi-statement program without ';'", async () => {
+      expect(await firstColumn("A ← σ ort = 'Solna' (Person)\nB ← A ⋈ Student\n\nπ namn (B)")).toEqual(["Anna", "Cia"]);
+    });
+
+    it("multi-statement program with ';'", async () => {
+      expect(await firstColumn("A ← σ ort = 'Solna' (Person);\nB ← A ⋈ Student;\nπ namn (B);")).toEqual(["Anna", "Cia"]);
+    });
+
+    it("multi-statement program on one line with ';'", async () => {
+      expect(await firstColumn("A ← σ ort = 'Solna' (Person); B ← A ⋈ Student; π namn (B)")).toEqual(["Anna", "Cia"]);
+    });
+
+    it("multi-line assignments whose expressions span several lines", async () => {
+      const program = [
+        "-- Solna residents",
+        "A ← σ ort = 'Solna'",
+        "      (Person)",
+        "B ← A",
+        "    ⋈ Student",
+        "π namn",
+        "  (B)",
+      ].join("\n");
+      expect(await firstColumn(program)).toEqual(["Anna", "Cia"]);
+    });
+
+    it("two result expressions without an assignment are an error", async () => {
+      await expect(run("π namn (Person)\nπ ort (Person)")).rejects.toThrow(RAError);
+    });
+  });
+
+  // ── Implicit (pasted subscript) notation ──
+
+  describe("lecture lines pasted from Word", () => {
+    const variants: [string, string][] = [["spaces", " "], ["no-break spaces", " "], ["tabs", "\t"]];
+    for (const { expr, rows, firstColumn: expectedFirst } of LECTURE_LINES) {
+      for (const [variantName, sep] of variants) {
+        it(`${JSON.stringify(expr)} with ${variantName}`, async () => {
+          const input = withSeparator(expr, sep);
+          const res = await run(input);
+          expect(res.values.length).toBe(rows);
+          if (expectedFirst) expect(res.values.map(r => r[0]).sort()).toEqual(expectedFirst);
+        });
+      }
+    }
+  });
+
+  describe("implicit subscripts give the same result as brackets", () => {
+    it.each([
+      ["σ ort = 'Solna' (Person)", "σ[ort = 'Solna'](Person)"],
+      ["σ (ålder > 20 OR ort = 'Solna') (Person)", "σ[ålder > 20 OR ort = 'Solna'](Person)"],
+      ["σ (ålder > 20) and ort = 'Solna' (Person)", "σ[ålder > 20 and ort = 'Solna'](Person)"],
+      ["π namn, adress (Person)", "π[namn, adress](Person)"],
+      ["π namn σ ort = 'Solna' (Person)", "π[namn](σ[ort = 'Solna'](Person))"],
+      ["ρ namn→n (Person)", "ρ[namn→n](Person)"],
+      ["τ ålder DESC (Person)", "τ[ålder DESC](Person)"],
+      ["γ ort; COUNT(pnr) AS antal (Person)", "γ[ort; COUNT(pnr) AS antal](Person)"],
+      ["Person ⋈ Person.pnr = Student.pnr Student", "Person ⋈[Person.pnr = Student.pnr] Student"],
+      ["Person ⋈ Person.pnr = Student.pnr (Student)", "Person ⋈[Person.pnr = Student.pnr] Student"],
+      ["Person ⋈ Person.pnr = Student.pnr and ålder > 20 Student", "Person ⋈[Person.pnr = Student.pnr and ålder > 20] Student"],
+      ["Person join Person.pnr = Student.pnr Student", "Person join[Person.pnr = Student.pnr] Student"],
+      ["Person ⟕ Person.pnr = Student.pnr Student", "Person ⟕[Person.pnr = Student.pnr] Student"],
+      ["π pnr (Person) ⟕ pnr = sp (ρ pnr→sp (Student))", "π[pnr](Person) ⟕[pnr = sp] ρ[pnr→sp](Student)"],
+      ["Person ⋈ pnr = sp (ρ pnr→sp (Student))", "Person ⋈[pnr = sp] ρ[pnr→sp](Student)"],
+      ["σ pnr = pnr (Person)", "σ[pnr = pnr](Person)"],
+      ["σ LOWER(ort) = 'solna' (Person)", "σ[LOWER(ort) = 'solna'](Person)"],
+      ["σ namn = LOWER(namn) or ålder > 20 (Person)", "σ[namn = LOWER(namn) or ålder > 20](Person)"],
+      ["ρ P (Person)", "ρ[P](Person)"],
+      ["σ P.ålder > 20 (ρ P (Person))", "σ[P.ålder > 20](ρ[P](Person))"],
+    ])("%s", async (implicit, bracketed) => {
+      const a = await run(implicit);
+      const b = await run(bracketed);
+      expect(a.values.length).toBeGreaterThan(0);
+      expect(a).toEqual(b);
+    });
+
+    it("⋈ followed by a table name is still a natural join", async () => {
+      expect((await run("Person ⋈ Student")).columns).toEqual(["pnr", "namn", "adress", "ort", "ålder", "program"]);
+    });
+
+    it("ρ P(a, b, …) (R) renames the relation and every column", async () => {
+      const res = await run("ρ P(nr, n, a, o, å) (Person)");
+      expect(res.columns).toEqual(["nr", "n", "a", "o", "å"]);
+      expect(res.values.length).toBe(4);
+    });
+
+    it("ρ P(a, b) (R) with the wrong number of columns is an error", async () => {
+      await expect(run("ρ P(a, b) (Person)")).rejects.toThrow(RAError);
+    });
+  });
+
+  // ── Characters from Word and other editors ──
+
+  describe("pasted look-alike characters", () => {
+    it.each([
+      ["⨝ (U+2A1D) join", "π namn (Person ⨝ Student)", "π namn (Person ⋈ Student)"],
+      ["∖ set minus", "π pnr (Person) ∖ π pnr (Student)", "π pnr (Person) − π pnr (Student)"],
+      ["capital Π and Σ", "Π namn Σ ort = 'Solna' (Person)", "π namn σ ort = 'Solna' (Person)"],
+      ["curly single quotes", "σ ort = ‘Solna’ (Person)", "σ ort = 'Solna' (Person)"],
+      ["curly double quotes", "σ ort = “Solna” (Person)", "σ ort = 'Solna' (Person)"],
+      ["zero-width characters", "π​ namn‌ (﻿Person‍)", "π namn (Person)"],
+      ["⟵ assignment arrow", "A ⟵ σ ort = 'Solna' (Person)\nπ namn (A)", "A ← σ ort = 'Solna' (Person)\nπ namn (A)"],
+    ])("%s", async (_name, pasted, canonical) => {
+      const a = await run(pasted);
+      expect(a.values.length).toBeGreaterThan(0);
+      expect(a).toEqual(await run(canonical));
+    });
   });
 });
