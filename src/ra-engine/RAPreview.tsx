@@ -22,8 +22,8 @@ import {
   UNARY_SYMBOLS, BINARY_SYMBOLS,
   LOGIC_KEYWORDS, UNARY_KEYWORD_SYMBOLS, BINARY_KEYWORD_SYMBOLS,
   IDENT_START, IDENT_CHAR,
-  esc, skipWs, highlightSubContent, extractBracketContent, extractImplicitSubscript,
-  normalizeRA, keywordLength,
+  esc, skipWs, skipBlank, highlightSubContent, extractBracketContent,
+  scanImplicitSubscript, hasComparison, normalizeRA, keywordLength,
 } from "./raShared";
 
 /**
@@ -79,106 +79,8 @@ function renderSubscriptHtml(content: string, tag: TagFn, sub: SubFn): string {
   return sub(highlightSubContent(content, makeSubWrap(tag)));
 }
 
-/** A comparison operator: what makes text a condition rather than an operand */
-const HAS_COMPARISON = /[=<>]|!=/;
-
 /** Join operators that take a condition (theta and outer joins) */
 const CONDITION_JOINS = new Set(["⋈", "⟕", "⟖", "⟗"]);
-
-/** Index just past the string literal starting at i (which holds a quote) */
-function skipString(code: string, i: number): number {
-  i++;
-  while (i < code.length && code[i] !== "'") i++;
-  return Math.min(i + 1, code.length);
-}
-
-/** Index of the parenthesis matching the one at i, or -1 */
-function matchParen(code: string, i: number): number {
-  let depth = 0;
-  for (let k = i; k < code.length; k++) {
-    if (code[k] === "'") { k = skipString(code, k) - 1; continue; }
-    if (code[k] === "(") depth++;
-    if (code[k] === ")" && --depth === 0) return k;
-  }
-  return -1;
-}
-
-/** Whether an operand (relation expression) can start at i */
-function startsOperand(code: string, i: number): boolean {
-  if (i >= code.length) return false;
-  if (code[i] === "(" || UNARY_SYMBOLS.has(code[i])) return true;
-  return IDENT_START.test(code[i]);
-}
-
-/** Whether an RA operator keyword (not a plain identifier) starts at i */
-function keywordAt(code: string, i: number): "unary" | "binary" | null {
-  let word = "";
-  while (i < code.length && IDENT_CHAR.test(code[i])) { word += code[i]; i++; }
-  const lower = word.toLowerCase();
-  if (UNARY_KEYWORD_SYMBOLS[lower]) return "unary";
-  if (BINARY_KEYWORD_SYMBOLS[lower]) return "binary";
-  return null;
-}
-
-/**
- * Implicit (bracket-free) join condition starting at i, as in
- * `R ⋈ R.a = S.a S` or `R ⋈ R.a = S.a (S)`. Mirrors the parser: the text is
- * a condition only if it contains a comparison and an operand follows it.
- * Returns [endIndex, condition] or null.
- */
-function extractImplicitJoinCondition(code: string, i: number): [number, string] | null {
-  let k = i;
-  let operandFollows = false;
-  while (k < code.length && code[k] !== "\n" && code[k] !== ")") {
-    if (code[k] === "'") { k = skipString(code, k); continue; }
-    if (code[k] === "(" || UNARY_SYMBOLS.has(code[k])) { operandFollows = true; break; }
-    if (BINARY_SYMBOLS.has(code[k])) break;
-    if (code[k] === "<" && code[k + 1] === "-") break; // ASCII assignment arrow
-    if (IDENT_START.test(code[k]) && (k === 0 || !IDENT_CHAR.test(code[k - 1]))) {
-      const kw = keywordAt(code, k);
-      if (kw === "unary") { operandFollows = true; break; }
-      if (kw === "binary") break;
-    }
-    k++;
-  }
-  let text = code.slice(i, k).trimEnd();
-  if (!operandFollows) {
-    // The last word is the right operand (R ⋈ cond S), not part of the condition
-    const lastSpace = Math.max(text.lastIndexOf(" "), text.lastIndexOf("\t"));
-    if (lastSpace <= 0) return null;
-    text = text.slice(0, lastSpace).trimEnd();
-  }
-  if (!HAS_COMPARISON.test(text.replace(/'[^']*'/g, ""))) return null;
-  return [i + text.length, text];
-}
-
-/**
- * σ (a > 1 or b = 2) (R): an implicit condition that starts with a parenthesis.
- * Returns [endIndex, "(…)"] when the group is a condition followed by an operand.
- */
-function extractParenCondition(code: string, i: number): [number, string] | null {
-  if (code[i] !== "(") return null;
-  const close = matchParen(code, i);
-  if (close < 0) return null;
-  const group = code.slice(i, close + 1);
-  if (!HAS_COMPARISON.test(group.replace(/'[^']*'/g, ""))) return null;
-  if (!startsOperand(code, skipWs(code, close + 1))) return null;
-  return [close + 1, group];
-}
-
-/**
- * ρ P(a, b) (R): extend an implicit relation-rename subscript `P` with its
- * column list when another operand follows the list.
- */
-function extendRenameColumns(code: string, i: number, content: string): [number, string] {
-  if (!/^\w+$/.test(content) || code[i] !== "(") return [i, content];
-  const close = matchParen(code, i);
-  if (close < 0) return [i, content];
-  const list = code.slice(i, close + 1);
-  if (!/^\(\s*\w+(\s*,\s*\w+)*\s*\)$/.test(list)) return [i, content];
-  if (!startsOperand(code, skipWs(code, close + 1))) return [i, content];
-  return [close + 1, content + list];
-}
 
 /** Whether a bracketed subscript ([…], {…} or _{…}) starts at i */
 function bracketAt(code: string, i: number): boolean {
@@ -189,27 +91,19 @@ function bracketAt(code: string, i: number): boolean {
 }
 
 /** Consume a unary operator's subscript and return [newIndex, html] */
-function consumeSubscript(code: string, i: number, tag: TagFn, sub: SubFn, op = ""): [number, string] {
-  const beforeWs = i;
-  const wsI = skipWs(code, i);
-
-  const [bracketI, bracketContent] = extractBracketContent(code, i);
-  if (bracketContent !== null) {
-    return [bracketI, renderSubscriptHtml(bracketContent, tag, sub)];
+function consumeSubscript(code: string, i: number, tag: TagFn, sub: SubFn, op: string): [number, string] {
+  // Bracketed: σ[…], σ {…}, σ_{…}, also on the next line (whitespace never matters)
+  const j = skipBlank(code, i);
+  if (bracketAt(code, j)) {
+    const [bracketI, bracketContent] = extractBracketContent(code, j);
+    if (bracketContent !== null) return [bracketI, renderSubscriptHtml(bracketContent, tag, sub)];
   }
+  if (op === "δ") return [i, ""]; // δ has no subscript
 
-  if (op === "σ") {
-    const parenCond = extractParenCondition(code, wsI);
-    if (parenCond) return [parenCond[0], renderSubscriptHtml(parenCond[1], tag, sub)];
-  }
-
-  const [implI, implContent] = extractImplicitSubscript(code, wsI, beforeWs);
-  if (implContent !== null) {
-    const [endI, content] = op === "ρ" ? extendRenameColumns(code, implI, implContent) : [implI, implContent];
-    return [endI, renderSubscriptHtml(content, tag, sub)];
-  }
-
-  return [beforeWs, ""];
+  // Implicit, as in lecture notation: σ age > 20 (R)
+  const implicit = scanImplicitSubscript(code, skipWs(code, i), op);
+  if (implicit) return [implicit[0], renderSubscriptHtml(implicit[1], tag, sub)];
+  return [i, ""];
 }
 
 /**
@@ -217,13 +111,14 @@ function consumeSubscript(code: string, i: number, tag: TagFn, sub: SubFn, op = 
  * operator, or an implicit condition after a join. Returns [newIndex, html].
  */
 function consumeBinarySubscript(code: string, i: number, tag: TagFn, sub: SubFn, op: string): [number, string] {
-  const j = skipWs(code, i);
-  if (j < code.length && bracketAt(code, j)) {
-    return consumeSubscript(code, j, tag, sub);
+  const j = skipBlank(code, i);
+  if (bracketAt(code, j)) {
+    return consumeSubscript(code, j, tag, sub, op);
   }
   if (CONDITION_JOINS.has(op)) {
-    const implicit = extractImplicitJoinCondition(code, j);
-    if (implicit) return [implicit[0], renderSubscriptHtml(implicit[1], tag, sub)];
+    // R ⋈ R.id = S.id S: a subscript only if it is a condition, otherwise a natural join
+    const implicit = scanImplicitSubscript(code, skipWs(code, i), op);
+    if (implicit && hasComparison(implicit[1])) return [implicit[0], renderSubscriptHtml(implicit[1], tag, sub)];
   }
   return [i, ""];
 }

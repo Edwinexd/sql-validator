@@ -16,16 +16,16 @@ function norm(s: string): string {
 // ─── Basic table references ─────────────────────────────────────────────────
 
 describe("table references", () => {
-  it("should return a bare table name", async () => {
-    expect(await raToSQL("Person")).toBe("Person");
+  it("should select everything from a bare table name", async () => {
+    expect(await raToSQL("Person")).toBe("SELECT * FROM Person");
   });
 
   it("should handle parenthesised table name", async () => {
-    expect(await raToSQL("(Person)")).toBe("Person");
+    expect(await raToSQL("(Person)")).toBe("SELECT * FROM Person");
   });
 
   it("should handle trailing semicolon", async () => {
-    expect(await raToSQL("Person;")).toBe("Person");
+    expect(await raToSQL("Person;")).toBe("SELECT * FROM Person");
   });
 });
 
@@ -627,7 +627,7 @@ describe("multi-line and assignments", () => {
 
   it("should still work with single-line expressions (no assignments)", async () => {
     // No regression — single-line without assignment should work as before
-    expect(await raToSQL("Person")).toBe("Person");
+    expect(await raToSQL("Person")).toBe("SELECT * FROM Person");
     expect(norm(await raToSQL("π[name](Person)"))).toBe(
       norm("SELECT DISTINCT name FROM Person")
     );
@@ -649,12 +649,12 @@ describe("multi-line and assignments", () => {
 
   it("should handle trailing newlines", async () => {
     const sql = await raToSQL("Person\n\n\n");
-    expect(sql).toBe("Person");
+    expect(sql).toBe("SELECT * FROM Person");
   });
 
   it("should handle leading newlines", async () => {
     const sql = await raToSQL("\n\n\nPerson");
-    expect(sql).toBe("Person");
+    expect(sql).toBe("SELECT * FROM Person");
   });
 
   it("should handle the student example: A <- pi[student](sigma[name='peter'](P))", async () => {
@@ -1665,6 +1665,67 @@ describe.each(["sqlite", "postgresql"] as const)("lecture notation executed on %
 
     it("ρ P(a, b) (R) with the wrong number of columns is an error", async () => {
       await expect(run("ρ P(a, b) (Person)")).rejects.toThrow(RAError);
+    });
+  });
+
+  // ── Regressions found by the generated tests (relationalAlgebra.property.test.ts) ──
+
+  describe("regressions found by generated tests", () => {
+    it("ρ old→new keeps every other column", async () => {
+      const res = await run("ρ namn→n (Person)");
+      expect(res.columns).toEqual(["pnr", "n", "adress", "ort", "ålder"]);
+      expect(res.values.length).toBe(4);
+    });
+
+    it("ρ old→new with an unknown column is an error", async () => {
+      await expect(run("ρ saknas→n (Person)")).rejects.toThrow(RAError);
+    });
+
+    it("∪, ∩ and − match columns by name, not position", async () => {
+      expect((await run("π namn, ort (Person) ∪ π ort, namn (Person)")).values.length).toBe(4);
+      expect((await run("π namn, ort (Person) ∩ π ort, namn (Person)")).values.length).toBe(4);
+      expect((await run("π namn, ort (Person) − π ort, namn (Person)")).values.length).toBe(0);
+    });
+
+    it("a nested set operation on the right keeps its grouping: A − (B ∪ C)", async () => {
+      const res = await firstColumn("π pnr (Person) − (π pnr (σ ort = 'Solna' (Person)) ∪ π pnr (σ ort = 'Täby' (Person)))");
+      expect(res).toEqual([2]);
+    });
+
+    it("(A ∪ B) ∩ C keeps its grouping on every engine", async () => {
+      const res = await firstColumn("(π pnr (σ ort = 'Solna' (Person)) ∪ π pnr (σ ort = 'Täby' (Person))) ∩ π pnr (Student)");
+      expect(res).toEqual([1, 3]);
+    });
+
+    it("τ as an operand of a set operation", async () => {
+      expect(await firstColumn("τ pnr DESC (π pnr (Student)) ∪ π pnr (σ ort = 'Täby' (Person))")).toEqual([1, 2, 3, 4]);
+    });
+
+    it("a bare table name is a runnable query", async () => {
+      expect((await run("Student")).values.length).toBe(3);
+      expect((await run("(Student);")).values.length).toBe(3);
+    });
+
+    it("self-joins: R ⋈ R, R × R and R ⋈[…] R", async () => {
+      expect((await run("Student ⋈ Student")).values.length).toBe(3);
+      expect((await run("Student × ρ pnr→p2, program→pr2 (Student)")).values.length).toBe(9);
+      expect((await run("Student ⋈ pnr = p2 ρ pnr→p2, program→pr2 (Student)")).values.length).toBe(3);
+    });
+
+    it("operators written without spaces: Person×Student, Kurs÷Obligatorisk", async () => {
+      expect((await run("π namn(Person)×π program(Student)")).values.length).toBe(8);
+      expect(await firstColumn("Kurs÷Obligatorisk")).toEqual([1]);
+    });
+
+    it("a condition ending in a name, then the next statement starting with (", async () => {
+      const program = "A ← σ program = program\n(Student)\n(A) ⋈ (Person)";
+      expect((await run(program)).values.length).toBe(3);
+    });
+
+    it("a function call needs its parenthesis right after the name", async () => {
+      expect((await run("σ LOWER(ort) = 'solna' (Person)")).values.length).toBe(2);
+      // With a space, the parenthesis is the operand: ort is compared with namn
+      expect((await run("σ ort = namn (Person)")).values.length).toBe(0);
     });
   });
 

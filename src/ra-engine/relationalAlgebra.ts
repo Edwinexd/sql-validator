@@ -18,7 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 
 import type { DatabaseEngine } from "../database/types";
-import { normalizeRA } from "./raShared";
+import { IDENT_CHAR, IDENT_START, normalizeRA } from "./raShared";
 
 // ─── Token Types ────────────────────────────────────────────────────────────
 
@@ -259,9 +259,9 @@ function tokenize(rawInput: string): Token[] {
     }
 
     // Identifiers and keywords
-    if (/[a-zA-Z_\u00C0-\u024F]/.test(ch)) {
+    if (IDENT_START.test(ch)) {
       let ident = "";
-      while (i < input.length && /[a-zA-Z0-9_\u00C0-\u024F]/.test(input[i])) {
+      while (i < input.length && IDENT_CHAR.test(input[i])) {
         ident += input[i];
         i++;
       }
@@ -901,10 +901,15 @@ class Parser {
       return { type: "number", value: token.value };
     }
     if (this.peek().type === TokenType.IDENTIFIER) {
-      const name = this.advance().value;
+      const nameToken = this.advance();
+      const name = nameToken.value;
 
-      // Check if it's a function call: NAME(args)
-      if (this.peek().type === TokenType.LPAREN && !this.noFunctionCalls) {
+      // Function call: NAME(args), with the parenthesis directly after the name.
+      // `σ a = b (R)` (space or line break before the parenthesis) is a
+      // condition followed by its operand, as in lecture notation.
+      const next = this.peek();
+      const adjacent = next.pos === nameToken.pos + name.length;
+      if (next.type === TokenType.LPAREN && adjacent && !this.noFunctionCalls) {
         this.advance();
         const args: ValueExpr[] = [];
         if (this.peek().type !== TokenType.RPAREN) {
@@ -1148,6 +1153,16 @@ function aliasFor(node: RANode): string {
 }
 
 /**
+ * Aliases for the two sides of a join. A self-join (R ⋈ R) would otherwise
+ * use the same alias twice, which PostgreSQL rejects.
+ */
+function joinAliases(left: RANode, right: RANode): [string, string] {
+  const l = aliasFor(left);
+  const r = aliasFor(right);
+  return l.toLowerCase() === r.toLowerCase() ? [l, `_ra${subqueryCounter++}`] : [l, r];
+}
+
+/**
  * `(sql)` for use in a FROM clause, keeping a relation rename's name visible
  * to the enclosing operator (so σ P.age > 20 (ρ P (Person)) works).
  */
@@ -1204,6 +1219,18 @@ async function asSelect(node: RANode, ctx: SQLContext): Promise<string> {
 }
 
 /**
+ * An operand of ∪/∩/−. A nested set operation is wrapped in a subquery:
+ * SQL would otherwise regroup it (A − (B ∪ C) as A EXCEPT B UNION C, which
+ * means (A − B) ∪ C), and PostgreSQL also binds INTERSECT tighter than UNION.
+ */
+async function setOperand(node: RANode, ctx: SQLContext): Promise<string> {
+  const sql = await asSelect(node, ctx);
+  // ORDER BY (τ) is not allowed inside a compound SELECT either
+  const needsWrap = node.type === "union" || node.type === "intersect" || node.type === "difference" || node.type === "sort";
+  return needsWrap ? `SELECT * FROM (${sql}) AS _ra${subqueryCounter++}` : sql;
+}
+
+/**
  * Build a WHERE clause correlating two aliases on their common columns.
  * Returns empty string if no db or no common columns found.
  */
@@ -1257,7 +1284,21 @@ async function nodeToSQL(node: RANode, ctx: SQLContext): Promise<string> {
         const select = cols.map((c, k) => `${node.relationName}.${c} AS ${node.columnNames![k]}`).join(", ");
         return `SELECT ${select} FROM ${paren(inner)} AS ${node.relationName}`;
       }
-      // Rename columns
+      // Rename columns. Every other column is kept, as in relational algebra.
+      if (ctx.db) {
+        const cols = await resolveColumns(inner, ctx);
+        const lower = cols.map(c => c.toLowerCase());
+        for (const m of node.mappings) {
+          if (!lower.includes(m.from.toLowerCase())) {
+            throw new RAError(`Rename (ρ): column '${m.from}' does not exist. Available columns: [${cols.join(", ")}].`);
+          }
+        }
+        const select = cols.map(c => {
+          const m = node.mappings.find(mm => mm.from.toLowerCase() === c.toLowerCase());
+          return m ? `${c} AS ${m.to}` : c;
+        }).join(", ");
+        return `SELECT ${select} FROM ${paren(inner)}`;
+      }
       const colMappings = node.mappings.map(m => `${m.from} AS ${m.to}`).join(", ");
       return `SELECT ${colMappings} FROM ${paren(inner)}`;
     }
@@ -1285,8 +1326,10 @@ async function nodeToSQL(node: RANode, ctx: SQLContext): Promise<string> {
     case "distinct":
       return `SELECT DISTINCT * FROM ${fromSource(node.relation, await nodeToSQL(node.relation, ctx))}`;
 
-    case "crossProduct":
-      return `SELECT * FROM ${paren(await nodeToSQL(node.left, ctx))} AS ${aliasFor(node.left)} CROSS JOIN ${paren(await nodeToSQL(node.right, ctx))} AS ${aliasFor(node.right)}`;
+    case "crossProduct": {
+      const [la, ra] = joinAliases(node.left, node.right);
+      return `SELECT * FROM ${paren(await nodeToSQL(node.left, ctx))} AS ${la} CROSS JOIN ${paren(await nodeToSQL(node.right, ctx))} AS ${ra}`;
+    }
 
     case "naturalJoin": {
       const leftSQL = await nodeToSQL(node.left, ctx);
@@ -1305,20 +1348,29 @@ async function nodeToSQL(node: RANode, ctx: SQLContext): Promise<string> {
           }
         }
       }
-      return `SELECT * FROM ${paren(leftSQL)} AS ${aliasFor(node.left)} NATURAL JOIN ${paren(rightSQL)} AS ${aliasFor(node.right)}`;
+      const [la, ra] = joinAliases(node.left, node.right);
+      return `SELECT * FROM ${paren(leftSQL)} AS ${la} NATURAL JOIN ${paren(rightSQL)} AS ${ra}`;
     }
 
-    case "thetaJoin":
-      return `SELECT * FROM ${paren(await nodeToSQL(node.left, ctx))} AS ${aliasFor(node.left)} JOIN ${paren(await nodeToSQL(node.right, ctx))} AS ${aliasFor(node.right)} ON ${conditionToSQL(node.condition)}`;
+    case "thetaJoin": {
+      const [la, ra] = joinAliases(node.left, node.right);
+      return `SELECT * FROM ${paren(await nodeToSQL(node.left, ctx))} AS ${la} JOIN ${paren(await nodeToSQL(node.right, ctx))} AS ${ra} ON ${conditionToSQL(node.condition)}`;
+    }
 
-    case "leftJoin":
-      return `SELECT * FROM ${paren(await nodeToSQL(node.left, ctx))} AS ${aliasFor(node.left)} LEFT JOIN ${paren(await nodeToSQL(node.right, ctx))} AS ${aliasFor(node.right)} ON ${conditionToSQL(node.condition)}`;
+    case "leftJoin": {
+      const [la, ra] = joinAliases(node.left, node.right);
+      return `SELECT * FROM ${paren(await nodeToSQL(node.left, ctx))} AS ${la} LEFT JOIN ${paren(await nodeToSQL(node.right, ctx))} AS ${ra} ON ${conditionToSQL(node.condition)}`;
+    }
 
-    case "rightJoin":
-      return `SELECT * FROM ${paren(await nodeToSQL(node.left, ctx))} AS ${aliasFor(node.left)} RIGHT JOIN ${paren(await nodeToSQL(node.right, ctx))} AS ${aliasFor(node.right)} ON ${conditionToSQL(node.condition)}`;
+    case "rightJoin": {
+      const [la, ra] = joinAliases(node.left, node.right);
+      return `SELECT * FROM ${paren(await nodeToSQL(node.left, ctx))} AS ${la} RIGHT JOIN ${paren(await nodeToSQL(node.right, ctx))} AS ${ra} ON ${conditionToSQL(node.condition)}`;
+    }
 
-    case "fullJoin":
-      return `SELECT * FROM ${paren(await nodeToSQL(node.left, ctx))} AS ${aliasFor(node.left)} FULL OUTER JOIN ${paren(await nodeToSQL(node.right, ctx))} AS ${aliasFor(node.right)} ON ${conditionToSQL(node.condition)}`;
+    case "fullJoin": {
+      const [la, ra] = joinAliases(node.left, node.right);
+      return `SELECT * FROM ${paren(await nodeToSQL(node.left, ctx))} AS ${la} FULL OUTER JOIN ${paren(await nodeToSQL(node.right, ctx))} AS ${ra} ON ${conditionToSQL(node.condition)}`;
+    }
 
     case "leftSemiJoin": {
       const lAlias = `_ra${subqueryCounter++}`;
@@ -1351,8 +1403,8 @@ async function nodeToSQL(node: RANode, ctx: SQLContext): Promise<string> {
     case "union":
     case "intersect":
     case "difference": {
-      const leftSQL = await asSelect(node.left, ctx);
-      const rightSQL = await asSelect(node.right, ctx);
+      const leftSQL = await setOperand(node.left, ctx);
+      let rightSQL = await setOperand(node.right, ctx);
       if (ctx.db) {
         const leftCols = await resolveColumns(leftSQL, ctx);
         const rightCols = await resolveColumns(rightSQL, ctx);
@@ -1363,6 +1415,14 @@ async function nodeToSQL(node: RANode, ctx: SQLContext): Promise<string> {
             `Left has ${leftCols.length} column(s): [${leftCols.join(", ")}], ` +
             `right has ${rightCols.length} column(s): [${rightCols.join(", ")}].`
           );
+        }
+        // Relational algebra matches columns by name, SQL by position: when both
+        // sides have the same columns in a different order, align the right side.
+        const rightByName = new Map(rightCols.map(c => [c.toLowerCase(), c]));
+        const sameNames = leftCols.length === rightCols.length && leftCols.every(c => rightByName.has(c.toLowerCase()));
+        if (sameNames && leftCols.some((c, k) => c.toLowerCase() !== rightCols[k].toLowerCase())) {
+          const aligned = leftCols.map(c => rightByName.get(c.toLowerCase())).join(", ");
+          rightSQL = `SELECT ${aligned} FROM (${rightSQL}) AS _ra${subqueryCounter++}`;
         }
       }
       const sqlOp = node.type === "union" ? "UNION" : node.type === "intersect" ? "INTERSECT" : "EXCEPT";
@@ -1451,7 +1511,9 @@ function rewriteTableRefs(node: RANode, nameMap: Record<string, string>): RANode
 async function programToSQL(program: RAProgram, db?: DatabaseEngine): Promise<string> {
   const ctx = newContext(db);
   if (program.assignments.length === 0) {
-    return await nodeToSQL(program.result, ctx);
+    const sql = await nodeToSQL(program.result, ctx);
+    // A bare relation name (just "Person") must still be a runnable query
+    return /^\w+$/.test(sql) ? `SELECT * FROM ${sql}` : sql;
   }
 
   // Use CTEs (WITH clauses) for assignments.
