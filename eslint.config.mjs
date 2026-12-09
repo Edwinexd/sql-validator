@@ -7,7 +7,7 @@ import stylistic from "@stylistic/eslint-plugin";
 /** @type {import('eslint').Linter.Config[]} */
 export default [
   {
-    ignores: ["build/**"],
+    ignores: ["build/**", "formal/.lake/**"],
   },
   {
     files: ["**/*.{js,mjs,cjs,ts,jsx,tsx}"],

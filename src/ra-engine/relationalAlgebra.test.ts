@@ -1729,6 +1729,35 @@ describe.each(["sqlite", "postgresql"] as const)("lecture notation executed on %
     });
   });
 
+  describe("regressions found by the formal grammar", () => {
+    it("a name followed by ← starts the next assignment, never an operand", async () => {
+      // σ ort = namn(Person) would otherwise read namn(Person) as a function call
+      // and take B as the operand
+      const program = "A ← σ ort = ort(Person)\nB ← π namn (A)\nB";
+      expect((await run(program)).values.length).toBe(4);
+      expect((await run("A ← ρ P (Student)\nB ← A\nB")).values.length).toBe(3);
+    });
+
+    it("γ with grouping columns only, written implicitly", async () => {
+      const a = await run("γ ort (Person)");
+      const b = await run("γ[ort](Person)");
+      expect(a).toEqual(b);
+      expect(a.values.length).toBe(3);
+    });
+
+    it("γ aggregates after a comma or a semicolon, or alone", async () => {
+      const semicolon = await run("γ ort; COUNT(pnr) AS n (Person)");
+      expect(await run("γ ort, COUNT(pnr) AS n (Person)")).toEqual(semicolon);
+      expect((await run("γ COUNT(pnr) AS n (Person)")).values).toEqual([[4]]);
+    });
+
+    it("γ rejects an empty or dangling subscript", async () => {
+      for (const text of ["γ[](Person)", "γ ort, (Person)", "γ ort; (Person)", "γ ; (Person)"]) {
+        await expect(run(text), text).rejects.toThrow(RAError);
+      }
+    });
+  });
+
   // ── Characters from Word and other editors ──
 
   describe("pasted look-alike characters", () => {

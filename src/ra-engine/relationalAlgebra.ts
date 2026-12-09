@@ -444,15 +444,8 @@ class Parser {
     return false;
   }
 
-  // Grammar (precedence low→high):
-  //   program   = { name [ "(" names ")" ] ← expr [;] } [ expr ]
-  //   expr      = union_expr
-  //   union_expr = intersect_expr (( ∪ | − ) intersect_expr)*
-  //   intersect_expr = join_expr ( ∩ join_expr)*
-  //   join_expr = unary_expr (( × | * | ⋈ | ⋈[cond] | join[cond] | ÷ | ⟕[cond] | ⟖[cond] | ⟗[cond] | ⋉ | ⋊ | ▷ ) unary_expr)*
-  //   unary_expr = (σ[cond] | π[cols] | ρ[mappings] | γ[...] | τ[...] | δ) unary_expr
-  //              | cols γ aggregates unary_expr | primary
-  //   primary = IDENTIFIER | '(' expr ')'
+  // The grammar is specified in docs/ra-grammar.ebnf; raGrammar.test.ts checks
+  // that this parser accepts exactly its language.
 
   parse(): RAProgram {
     const assignments: RAProgram["assignments"] = [];
@@ -576,7 +569,10 @@ class Parser {
     return left;
   }
 
-  /** Whether the next token can begin an operand (a relation expression) */
+  /**
+   * Whether the next token can begin an operand (a relation expression). A
+   * name followed by ← begins the next assignment instead.
+   */
   private startsOperand(): boolean {
     const t = this.peek().type;
     if (t === TokenType.IDENTIFIER) return !this.isAssignmentStart(this.pos);
@@ -693,14 +689,22 @@ class Parser {
     return this.parseRenameMappings();
   }
 
+  /**
+   * γ subscript. Implicitly written, `γ a; COUNT(b) (R)`, it ends where the
+   * operand starts: in `γ a (R)` the parenthesis is the operand, not a call.
+   */
   private parseSubscriptGroupSpec(): { groupBy: ColumnRef[]; aggregates: AggregateExpr[] } {
     if (this.peek().type === TokenType.LBRACKET) {
       this.expect(TokenType.LBRACKET);
-      const spec = this.parseGroupSpec();
+      const spec = this.parseGroupSpec(true);
       this.expect(TokenType.RBRACKET);
       return spec;
     }
-    return this.parseGroupSpec();
+    const beforeOperand = (allowAggregates: boolean) => () => {
+      const spec = this.parseGroupSpec(allowAggregates);
+      return this.startsOperand() ? spec : null;
+    };
+    return this.attempt(beforeOperand(true)) ?? this.attempt(beforeOperand(false)) ?? this.parseGroupSpec(true);
   }
 
   private parseSubscriptSortColumns(): SortColumn[] {
@@ -1009,72 +1013,43 @@ class Parser {
   }
 
   // ─── Group/aggregate spec ──────────────────────────────────
-  // Format: γ[groupCol1, groupCol2; COUNT(col) AS alias, SUM(col2)]
-  // The semicolon separates group-by columns from aggregates
+  // grouping = columns [ [";" | ","] aggregates ] | [";"] aggregates
+  // e.g. γ[city, age; COUNT(id) AS n, MAX(age)]. With allowAggregates false,
+  // only grouping columns are read, so `γ a (R)` leaves `(R)` as the operand.
 
-  private parseGroupSpec(): { groupBy: ColumnRef[]; aggregates: AggregateExpr[] } {
+  private parseGroupSpec(allowAggregates: boolean): { groupBy: ColumnRef[]; aggregates: AggregateExpr[] } {
     const groupBy: ColumnRef[] = [];
     const aggregates: AggregateExpr[] = [];
+    const startsAggregate = (k: number) =>
+      allowAggregates &&
+      this.tokens[k]?.type === TokenType.IDENTIFIER &&
+      this.tokens[k + 1]?.type === TokenType.LPAREN;
 
-    // Parse group-by columns (before semicolon)
-    if (this.peek().type === TokenType.IDENTIFIER) {
-      // Check if this is a group-by column or an aggregate function
-      const saved = this.pos;
-      const name = this.advance().value;
-      if (this.peek().type === TokenType.LPAREN) {
-        // It's an aggregate function, backtrack
-        this.pos = saved;
-      } else if (this.peek().type === TokenType.DOT) {
-        // It's a table.column group-by
-        this.pos = saved;
+    if (this.peek().type === TokenType.IDENTIFIER && !startsAggregate(this.pos)) {
+      groupBy.push(this.parseColumnRef());
+      while (
+        this.peek().type === TokenType.COMMA &&
+        this.tokens[this.pos + 1]?.type === TokenType.IDENTIFIER &&
+        !startsAggregate(this.pos + 1)
+      ) {
+        this.advance();
         groupBy.push(this.parseColumnRef());
-        while (this.peek().type === TokenType.COMMA) {
-          this.advance();
-          // Check if next item is aggregate or column
-          const saved2 = this.pos;
-          this.expect(TokenType.IDENTIFIER);
-          if (this.peek().type === TokenType.LPAREN) {
-            this.pos = saved2;
-            break;
-          }
-          this.pos = saved2;
-          groupBy.push(this.parseColumnRef());
-        }
-      } else if (this.peek().type === TokenType.SEMICOLON) {
-        // Single group-by column followed by semicolon
-        groupBy.push({ column: name });
-        this.advance(); // consume semicolon
-      } else if (this.peek().type === TokenType.COMMA) {
-        groupBy.push({ column: name });
-        while (this.peek().type === TokenType.COMMA) {
-          this.advance();
-          if (this.peek().type === TokenType.IDENTIFIER) {
-            const saved3 = this.pos;
-            const nextName = this.advance().value;
-            if (this.peek().type === TokenType.LPAREN) {
-              this.pos = saved3;
-              break;
-            }
-            if (this.peek().type === TokenType.SEMICOLON) {
-              groupBy.push({ column: nextName });
-              this.advance();
-              break;
-            }
-            this.pos = saved3;
-            groupBy.push(this.parseColumnRef());
-          }
-        }
-      } else {
-        groupBy.push({ column: name });
       }
     }
-
-    // Handle semicolon separator if not yet consumed
-    if (this.peek().type === TokenType.SEMICOLON) {
-      this.advance();
+    if (!allowAggregates) {
+      if (groupBy.length === 0) {
+        throw new RAError(`Grouping (γ) expects a column at position ${this.peek().pos}, got '${this.peek().value}'`);
+      }
+      return { groupBy, aggregates };
     }
 
-    if (this.peek().type === TokenType.IDENTIFIER) aggregates.push(...this.parseAggregates());
+    // A separator before the aggregates: ";" always, "," after grouping columns
+    const separated = this.match(TokenType.SEMICOLON) || (groupBy.length > 0 && this.match(TokenType.COMMA));
+    if (groupBy.length > 0 && !separated && this.peek().type !== TokenType.IDENTIFIER) {
+      return { groupBy, aggregates };
+    }
+
+    aggregates.push(...this.parseAggregates());
     return { groupBy, aggregates };
   }
 
@@ -1087,7 +1062,6 @@ class Parser {
       const col: ColumnRef = this.match(TokenType.STAR) ? { column: "*" } : this.parseColumnRef();
       this.expect(TokenType.RPAREN);
       let alias: string | undefined;
-      // Check for AS alias
       if (this.peek().type === TokenType.IDENTIFIER && this.peek().value.toUpperCase() === "AS") {
         this.advance();
         alias = this.expect(TokenType.IDENTIFIER).value;
@@ -1662,6 +1636,19 @@ async function programToSQL(program: RAProgram, db?: DatabaseEngine): Promise<st
  * @returns The equivalent SQL query string
  * @throws RAError if the expression cannot be parsed or a natural join has no common columns
  */
+/** A token, as the grammar tests see it */
+export type RAToken = { type: string; value: string; pos: number };
+
+/** Tokenize relational algebra (used by the grammar tests). */
+export function tokenizeRA(input: string): RAToken[] {
+  return tokenize(input);
+}
+
+/** Parse relational algebra without translating it; throws RAError if it is not valid. */
+export function parseRA(input: string): RAProgram {
+  return new Parser(tokenize(input)).parse();
+}
+
 export async function raToSQL(input: string, db?: DatabaseEngine): Promise<string> {
   subqueryCounter = 0;
   const tokens = tokenize(input);
