@@ -1662,6 +1662,16 @@ async function programToSQL(program: RAProgram, db?: DatabaseEngine): Promise<st
  * @returns The equivalent SQL query string
  * @throws RAError if the expression cannot be parsed or a natural join has no common columns
  */
+/** The legacy parser, for the differential tests of the verified core */
+export function parseRALegacy(input: string): unknown {
+  return new Parser(tokenize(input)).parse();
+}
+
+/** The legacy tokenizer, for the differential tests of the verified core */
+export function tokenizeRA(input: string): { type: string; value: string; pos: number }[] {
+  return tokenize(input);
+}
+
 export async function raToSQL(input: string, db?: DatabaseEngine): Promise<string> {
   subqueryCounter = 0;
   const tokens = tokenize(input);
