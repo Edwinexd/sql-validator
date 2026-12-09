@@ -1,0 +1,34 @@
+name: Formal proofs CI
+
+on:
+  push:
+    paths:
+      - "formal/**"
+      - ".github/workflows/formal_ci.yml"
+  pull_request:
+    paths:
+      - "formal/**"
+      - ".github/workflows/formal_ci.yml"
+
+jobs:
+  lean:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: formal
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Download the Mathlib build cache
+        run: lake exe cache get
+      - name: Check the proofs
+        run: lake build
+      - name: The main theorem uses only the standard axioms (no sorry)
+        run: |
+          printf 'import Formal\n#print axioms RA.tr_correct\n' > /tmp/Axioms.lean
+          out=$(lake env lean /tmp/Axioms.lean)
+          echo "$out"
+          echo "$out" | grep -q "depends on axioms: \[propext, Classical.choice, Quot.sound\]"
