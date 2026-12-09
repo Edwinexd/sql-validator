@@ -73,7 +73,7 @@ const RAReference = () => {
                   </tr>
                   <tr className="border-b dark:border-slate-700">
                     <td className="py-1.5 pr-3">γ / gamma</td>
-                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">γ city; COUNT(id) (R)</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">γ city; COUNT(id) (R)<br />city γ COUNT(id) (R)<br />γ COUNT(*) (R)</td>
                     <td className="py-1.5 font-sans">{t("raDescGroup")}</td>
                   </tr>
                   <tr className="border-b dark:border-slate-700">
@@ -103,13 +103,13 @@ const RAReference = () => {
                 </thead>
                 <tbody className="font-mono">
                   <tr className="border-b dark:border-slate-700">
-                    <td className="py-1.5 pr-3">× / cross</td>
+                    <td className="py-1.5 pr-3">× / * / cross</td>
                     <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">R × S</td>
                     <td className="py-1.5 font-sans">{t("raDescCross")}</td>
                   </tr>
                   <tr className="border-b dark:border-slate-700">
                     <td className="py-1.5 pr-3">⋈ / natjoin</td>
-                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">R ⋈ S</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">R ⋈ S<br />R NATURAL JOIN S</td>
                     <td className="py-1.5 font-sans">{t("raDescNatJoin")}</td>
                   </tr>
                   <tr className="border-b dark:border-slate-700">
@@ -128,7 +128,7 @@ const RAReference = () => {
                     <td className="py-1.5 font-sans">{t("raDescIntersect")}</td>
                   </tr>
                   <tr className="border-b dark:border-slate-700">
-                    <td className="py-1.5 pr-3">− / minus</td>
+                    <td className="py-1.5 pr-3">− / minus / difference</td>
                     <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">R − S</td>
                     <td className="py-1.5 font-sans">{t("raDescMinus")}</td>
                   </tr>
@@ -145,7 +145,7 @@ const RAReference = () => {
             <section>
               <h3 className="font-semibold text-base mb-2">{t("raAssignment")}</h3>
               <div className="font-mono text-xs bg-slate-50 dark:bg-slate-800 rounded-md p-3 space-y-1.5">
-                <pre className="whitespace-pre">A {OP("←")} {OP("σ")} age &gt; 20 (Person){"\n"}B {OP("←")} {OP("π")} name, city{"\n"}      (A {OP("⋈")} Student)</pre>
+                <pre className="whitespace-pre">A {OP("←")} {OP("σ")} age &gt; 20 (Person){"\n"}B {OP("←")} {OP("π")} name, city{"\n"}      (A {OP("⋈")} Student){"\n"}Svar(namn, stad) {OP("←")} B</pre>
                 <p className="font-sans text-gray-500 text-xs">{t("raNoteAssignment")}</p>
               </div>
             </section>

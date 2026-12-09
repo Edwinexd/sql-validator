@@ -35,7 +35,36 @@ export const SYMBOL_ALIASES: Record<string, string> = {
   "‘": "'", "’": "'", // curly single quotes
   "“": "'", "”": "'", // curly double quotes
   "\u00A0": " ", "\u202F": " ", // no-break spaces
+  "⋃": "∪", "⋂": "∩", // n-ary union and intersection (PowerPoint)
+  "⇐": "←", "⇦": "←", "⟸": "←", // left arrows used for assignment
+  "ƒ": "γ", "ℱ": "γ", // the aggregation symbol in some lecture notes
+  "∗": "*", // asterisk operator
+  ...symbolFontCharacters(),
 };
+
+/**
+ * Text copied from PowerPoint or a PDF made from it keeps the Symbol and
+ * Wingdings fonts' private-use code points: U+F0xx, where xx is the byte in the
+ * font. In Symbol, letters stand for Greek letters and the upper half for math
+ * symbols; Wingdings' left arrow (U+F0DF) is how ← arrives from the slides.
+ */
+function symbolFontCharacters(): Record<string, string> {
+  const out: Record<string, string> = {};
+  const greek: Record<string, string> = {
+    p: "π", s: "σ", r: "ρ", g: "γ", t: "τ", d: "δ", q: "θ", P: "π", S: "σ",
+  };
+  for (let byte = 0x20; byte <= 0x7e; byte++) {
+    const ch = String.fromCharCode(byte);
+    if (/[A-Za-z]/.test(ch) && !greek[ch]) continue;
+    out[String.fromCharCode(0xf000 + byte)] = greek[ch] ?? ch;
+  }
+  const upper: Record<number, string> = {
+    0xb4: "×", 0xb8: "÷", 0xb9: "≠", 0xa3: "≤", 0xb3: "≥", 0xc7: "∩", 0xc8: "∪",
+    0xac: "←", 0xdc: "←", 0xdf: "←", 0xe7: "←", 0xa0: " ",
+  };
+  for (const [byte, ch] of Object.entries(upper)) out[String.fromCharCode(0xf000 + Number(byte))] = ch;
+  return out;
+}
 
 /** Zero-width characters that are invisible in editors and must be ignored */
 const ZERO_WIDTH = /\u200B|\u200C|\u200D|\uFEFF/g;
@@ -66,7 +95,7 @@ export const UNARY_KEYWORDS = new Set([
   "gamma", "tau", "sort", "delta", "distinct",
 ]);
 export const BINARY_KEYWORDS = new Set([
-  "cross", "natjoin", "join", "union", "intersect", "minus",
+  "cross", "natjoin", "join", "union", "intersect", "minus", "difference",
   "divide", "leftjoin", "rightjoin", "fulljoin",
   "leftsemijoin", "rightsemijoin", "antijoin",
 ]);
@@ -123,6 +152,13 @@ export function skipWs(code: string, i: number): number {
 // Latin letters incl. å ä ö é ü …, but not × (U+00D7) and ÷ (U+00F7), which sit in that block
 export const IDENT_START = /[a-zA-Z_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]/;
 export const IDENT_CHAR = /[a-zA-Z0-9_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]/;
+
+const BARE_NAME = new RegExp(`^${IDENT_START.source}${IDENT_CHAR.source}*$`);
+
+/** Whether generated SQL is just a table or variable name, such as ANSTÄLLD */
+export function isBareName(sql: string): boolean {
+  return BARE_NAME.test(sql);
+}
 
 /**
  * A wrapper function that produces a styled HTML span.

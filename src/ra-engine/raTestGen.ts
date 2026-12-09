@@ -111,7 +111,7 @@ export const TABLES: Record<string, { cols: Col[]; rows: Val[][] }> = {
     ],
     rows: [[1, "dsv"], [2, "dsv"], [3, "su"], [6, "su"]],
   },
-  larare: {
+  lärare: {
     cols: [
       { name: "lnr", type: "int", domain: [10, 11, 12] },
       { name: "namn", type: "text", domain: NAMES },

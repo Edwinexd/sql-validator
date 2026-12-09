@@ -1,6 +1,9 @@
 import type { Database } from "sql.js";
 import type { DatabaseEngine, QueryResult } from "./types";
 
+/** A table name: letters (Latin-1 and Latin Extended included), digits and _ */
+const BARE_NAME = /^[a-zA-Z_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F][a-zA-Z0-9_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]*$/;
+
 export class SqliteEngine implements DatabaseEngine {
   readonly engine = "sqlite" as const;
   private db: Database;
@@ -55,7 +58,7 @@ export class SqliteEngine implements DatabaseEngine {
 
   async getColumnNames(sql: string): Promise<string[]> {
     // For bare table names, use PRAGMA table_info
-    if (/^\w+$/.test(sql.trim())) {
+    if (BARE_NAME.test(sql.trim())) {
       const tableName = sql.trim();
       const res = this.db.exec(`PRAGMA table_info(${tableName})`);
       if (res.length > 0 && res[0].values.length > 0) {

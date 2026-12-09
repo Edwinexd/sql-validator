@@ -18,7 +18,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 */
 
 import type { DatabaseEngine } from "../database/types";
-import { IDENT_CHAR, IDENT_START, normalizeRA } from "./raShared";
+import { IDENT_CHAR, IDENT_START, isBareName, normalizeRA } from "./raShared";
 
 // ─── Token Types ────────────────────────────────────────────────────────────
 
@@ -32,6 +32,7 @@ enum TokenType {
   DELTA = "DELTA",       // δ or delta (duplicate elimination / DISTINCT)
   // Binary operators
   CROSS = "CROSS",       // × or cross
+  STAR = "STAR",         // *: A * B (cross product, as on some slides) or COUNT(*)
   NATJOIN = "NATJOIN",   // ⋈ or natjoin
   JOIN = "JOIN",         // join (theta join with condition)
   UNION = "UNION",       // ∪ or union
@@ -102,6 +103,9 @@ const UNICODE_OPS: Record<string, TokenType> = {
   "⋊": TokenType.RIGHTSEMIJOIN,
   "▷": TokenType.ANTIJOIN,
   "←": TokenType.ASSIGN,
+  "≠": TokenType.NEQ,
+  "≤": TokenType.LTE,
+  "≥": TokenType.GTE,
 };
 
 // Keyword → TokenType map (case-insensitive)
@@ -123,6 +127,7 @@ const KEYWORD_OPS: Record<string, TokenType> = {
   "union": TokenType.UNION,
   "intersect": TokenType.INTERSECT,
   "minus": TokenType.MINUS,
+  "difference": TokenType.MINUS,
   "divide": TokenType.DIVIDE,
   "leftjoin": TokenType.LEFTJOIN,
   "rightjoin": TokenType.RIGHTJOIN,
@@ -178,6 +183,7 @@ function tokenize(rawInput: string): Token[] {
     if (ch === ".") { tokens.push({ type: TokenType.DOT, value: ch, pos }); i++; continue; }
     if (ch === ";") { tokens.push({ type: TokenType.SEMICOLON, value: ch, pos }); i++; continue; }
     if (ch === "\\") { tokens.push({ type: TokenType.MINUS, value: ch, pos }); i++; continue; }
+    if (ch === "*") { tokens.push({ type: TokenType.STAR, value: ch, pos }); i++; continue; }
 
     // |X| or |><| — natural join
     if (ch === "|") {
@@ -272,6 +278,13 @@ function tokenize(rawInput: string): Token[] {
         continue;
       }
       const lower = ident.toLowerCase();
+      // NATURAL JOIN, as in SQL and on the lecture slides
+      const naturalJoin = lower === "natural" ? /^\s+join(?![\p{L}\p{N}_])/iu.exec(input.slice(i)) : null;
+      if (naturalJoin) {
+        tokens.push({ type: TokenType.JOIN, value: ident + naturalJoin[0], pos });
+        i += naturalJoin[0].length;
+        continue;
+      }
       if (KEYWORD_OPS[lower]) {
         tokens.push({ type: KEYWORD_OPS[lower], value: ident, pos });
       } else {
@@ -381,7 +394,8 @@ export class RAError extends Error {
 // ─── Parser ─────────────────────────────────────────────────────────────────
 
 interface RAProgram {
-  assignments: { name: string; expr: RANode }[];
+  /** `name ← expr`; with `columns`, `name(a, b) ← expr` renames the columns in order */
+  assignments: { name: string; columns?: string[]; expr: RANode }[];
   result: RANode;
 }
 
@@ -431,37 +445,35 @@ class Parser {
   }
 
   // Grammar (precedence low→high):
+  //   program   = { name [ "(" names ")" ] ← expr [;] } [ expr ]
   //   expr      = union_expr
   //   union_expr = intersect_expr (( ∪ | − ) intersect_expr)*
   //   intersect_expr = join_expr ( ∩ join_expr)*
-  //   join_expr = unary_expr (( × | ⋈ | ⋈[cond] | join[cond] | ÷ | ⟕[cond] | ⟖[cond] | ⟗[cond] | ⋉ | ⋊ | ▷ ) unary_expr)*
-  //   unary_expr = (σ[cond] | π[cols] | ρ[mappings] | γ[...] | τ[...] | δ) unary_expr | primary
+  //   join_expr = unary_expr (( × | * | ⋈ | ⋈[cond] | join[cond] | ÷ | ⟕[cond] | ⟖[cond] | ⟗[cond] | ⋉ | ⋊ | ▷ ) unary_expr)*
+  //   unary_expr = (σ[cond] | π[cols] | ρ[mappings] | γ[...] | τ[...] | δ) unary_expr
+  //              | cols γ aggregates unary_expr | primary
   //   primary = IDENTIFIER | '(' expr ')'
 
   parse(): RAProgram {
-    const assignments: { name: string; expr: RANode }[] = [];
+    const assignments: RAProgram["assignments"] = [];
 
     // Skip leading separators
     while (this.peek().type === TokenType.SEMICOLON) this.advance();
 
     while (this.peek().type !== TokenType.EOF) {
-      // Try to detect assignment: IDENTIFIER (← | <-) expr
-      if (this.peek().type === TokenType.IDENTIFIER) {
-        const saved = this.pos;
+      // Assignment: name ← expr, or name(a, b) ← expr renaming the columns
+      if (this.isAssignmentStart(this.pos)) {
         const name = this.advance().value;
-        if (this.peek().type === TokenType.ASSIGN) {
-          this.advance(); // consume ← / <-
-          const expr = this.parseUnionExpr();
-          assignments.push({ name, expr });
-          // Consume optional statement separators. Without one, the statement
-          // ends where the next token cannot continue the expression.
-          while (this.peek().type === TokenType.SEMICOLON) {
-            this.advance();
-          }
-          continue;
+        const columns = this.peek().type === TokenType.LPAREN ? this.parseParenIdentifierList() : undefined;
+        this.expect(TokenType.ASSIGN);
+        const expr = this.parseUnionExpr();
+        assignments.push({ name, columns, expr });
+        // Consume optional statement separators. Without one, the statement
+        // ends where the next token cannot continue the expression.
+        while (this.peek().type === TokenType.SEMICOLON) {
+          this.advance();
         }
-        // Not an assignment — backtrack and parse as expression
-        this.pos = saved;
+        continue;
       }
 
       // Parse the final result expression
@@ -514,7 +526,7 @@ class Parser {
     // eslint-disable-next-line no-constant-condition
     while (true) {
       const t = this.peek().type;
-      if (t === TokenType.CROSS) {
+      if (t === TokenType.CROSS || t === TokenType.STAR) {
         this.advance();
         const right = this.parseUnaryExpr();
         left = { type: "crossProduct", left, right };
@@ -567,7 +579,19 @@ class Parser {
   /** Whether the next token can begin an operand (a relation expression) */
   private startsOperand(): boolean {
     const t = this.peek().type;
-    return t === TokenType.IDENTIFIER || t === TokenType.LPAREN || UNARY_OP_TOKENS.has(t);
+    if (t === TokenType.IDENTIFIER) return !this.isAssignmentStart(this.pos);
+    return t === TokenType.LPAREN || UNARY_OP_TOKENS.has(t);
+  }
+
+  /** Whether an assignment begins at token k: `name ←` or `name(a, b) ←` */
+  private isAssignmentStart(k: number): boolean {
+    const at = (n: number) => this.tokens[n]?.type;
+    if (at(k) !== TokenType.IDENTIFIER) return false;
+    if (at(k + 1) === TokenType.ASSIGN) return true;
+    if (at(k + 1) !== TokenType.LPAREN || at(k + 2) !== TokenType.IDENTIFIER) return false;
+    let n = k + 3;
+    while (at(n) === TokenType.COMMA && at(n + 1) === TokenType.IDENTIFIER) n += 2;
+    return at(n) === TokenType.RPAREN && at(n + 1) === TokenType.ASSIGN;
   }
 
   /**
@@ -776,6 +800,18 @@ class Parser {
       const relation = this.parseUnaryOperand();
       return { type: "distinct", relation };
     }
+
+    // Company γ COUNT(Person) (R): grouping columns written before the symbol
+    // Tried as a whole: `R × S` may also end a statement before one starting with γ.
+    const prefixGroup = this.attempt((): RANode | null => {
+      if (this.peek().type !== TokenType.IDENTIFIER) return null;
+      const groupBy = this.parseColumnList();
+      if (!this.match(TokenType.GAMMA)) return null;
+      const aggregates = this.parseSubscriptAggregates();
+      const relation = this.parseUnaryOperand();
+      return { type: "group", groupBy, aggregates, relation };
+    });
+    if (prefixGroup) return prefixGroup;
 
     return this.parsePrimary();
   }
@@ -1038,11 +1074,17 @@ class Parser {
       this.advance();
     }
 
-    // Parse aggregates
-    while (this.peek().type === TokenType.IDENTIFIER) {
-      const funcName = this.advance().value.toUpperCase();
+    if (this.peek().type === TokenType.IDENTIFIER) aggregates.push(...this.parseAggregates());
+    return { groupBy, aggregates };
+  }
+
+  /** aggregate { "," aggregate }, where aggregate = NAME(column | *) [AS alias] */
+  private parseAggregates(): AggregateExpr[] {
+    const aggregates: AggregateExpr[] = [];
+    do {
+      const funcName = this.expect(TokenType.IDENTIFIER).value.toUpperCase();
       this.expect(TokenType.LPAREN);
-      const col = this.parseColumnRef();
+      const col: ColumnRef = this.match(TokenType.STAR) ? { column: "*" } : this.parseColumnRef();
       this.expect(TokenType.RPAREN);
       let alias: string | undefined;
       // Check for AS alias
@@ -1051,10 +1093,18 @@ class Parser {
         alias = this.expect(TokenType.IDENTIFIER).value;
       }
       aggregates.push({ func: funcName, column: col, alias });
-      if (!this.match(TokenType.COMMA)) break;
-    }
+    } while (this.match(TokenType.COMMA));
+    return aggregates;
+  }
 
-    return { groupBy, aggregates };
+  /** The aggregates after `cols γ`, bracketed or plain */
+  private parseSubscriptAggregates(): AggregateExpr[] {
+    if (this.match(TokenType.LBRACKET)) {
+      const aggregates = this.parseAggregates();
+      this.expect(TokenType.RBRACKET);
+      return aggregates;
+    }
+    return this.parseAggregates();
   }
 
   // ─── Sort columns ──────────────────────────────────────────
@@ -1176,7 +1226,7 @@ function fromSource(node: RANode, sql: string): string {
  * (`FROM (Person)`), SQLite accepts both.
  */
 function paren(sql: string): string {
-  return /^\w+$/.test(sql.trim()) ? sql.trim() : `(${sql})`;
+  return isBareName(sql.trim()) ? sql.trim() : `(${sql})`;
 }
 
 /**
@@ -1189,11 +1239,11 @@ async function resolveColumns(sql: string, ctx: SQLContext): Promise<string[]> {
   let probe = sql;
   if (ctx.ctes.length > 0) {
     const trimmed = sql.trim();
-    const isBareName = /^\w+$/.test(trimmed);
+    const bare = isBareName(trimmed);
     // A bare name that is a real table can still use the fast catalog lookup;
     // anything that may reference an assigned variable is probed inside the WITH clause.
-    if (!isBareName || ctx.cteNames.has(trimmed.toLowerCase())) {
-      const select = isBareName ? `SELECT * FROM ${trimmed}` : sql;
+    if (!bare || ctx.cteNames.has(trimmed.toLowerCase())) {
+      const select = bare ? `SELECT * FROM ${trimmed}` : sql;
       probe = `WITH ${ctx.ctes.join(", ")} ${select}`;
     }
   }
@@ -1236,17 +1286,19 @@ async function setOperand(node: RANode, ctx: SQLContext): Promise<string> {
  */
 async function buildCorrelation(leftSQL: string, rightSQL: string, lAlias: string, rAlias: string, ctx: SQLContext): Promise<string> {
   if (!ctx.db) return "";
-  try {
-    const leftCols = await resolveColumns(leftSQL, ctx);
-    const rightCols = await resolveColumns(rightSQL, ctx);
-    const common = leftCols.filter(c => rightCols.includes(c));
-    if (common.length > 0) {
-      return " WHERE " + common.map(c => `${lAlias}.${c} = ${rAlias}.${c}`).join(" AND ");
-    }
-  } catch {
-    // If we can't resolve columns, fall back to uncorrelated
-  }
-  return "";
+  // Errors propagate: without the columns, the semi-join would silently
+  // degrade to an uncorrelated EXISTS and return wrong rows.
+  const leftCols = await resolveColumns(leftSQL, ctx);
+  const rightCols = await resolveColumns(rightSQL, ctx);
+  const common = commonColumns(leftCols, rightCols);
+  if (common.length === 0) return "";
+  return " WHERE " + common.map(c => `${lAlias}.${c} = ${rAlias}.${c}`).join(" AND ");
+}
+
+/** Columns of `left` that `right` also has; SQL names compare case-insensitively */
+function commonColumns(left: string[], right: string[]): string[] {
+  const names = new Set(right.map(c => c.toLowerCase()));
+  return left.filter(c => names.has(c.toLowerCase()));
 }
 
 async function nodeToSQL(node: RANode, ctx: SQLContext): Promise<string> {
@@ -1440,7 +1492,8 @@ async function nodeToSQL(node: RANode, ctx: SQLContext): Promise<string> {
         try {
           const leftCols = await resolveColumns(leftSQL, ctx);
           const rightCols = await resolveColumns(rightSQL, ctx);
-          const aOnlyCols = leftCols.filter(c => !rightCols.includes(c));
+          const shared = new Set(commonColumns(leftCols, rightCols).map(c => c.toLowerCase()));
+          const aOnlyCols = leftCols.filter(c => !shared.has(c.toLowerCase()));
           const bCols = rightCols;
 
           if (aOnlyCols.length === 0) {
@@ -1513,7 +1566,7 @@ async function programToSQL(program: RAProgram, db?: DatabaseEngine): Promise<st
   if (program.assignments.length === 0) {
     const sql = await nodeToSQL(program.result, ctx);
     // A bare relation name (just "Person") must still be a runnable query
-    return /^\w+$/.test(sql) ? `SELECT * FROM ${sql}` : sql;
+    return isBareName(sql) ? `SELECT * FROM ${sql}` : sql;
   }
 
   // Use CTEs (WITH clauses) for assignments.
@@ -1526,7 +1579,7 @@ async function programToSQL(program: RAProgram, db?: DatabaseEngine): Promise<st
   const assignCount: Record<string, number> = {};
 
   for (const a of program.assignments) {
-    if (a.expr.type === "table" && a.expr.name === a.name && !nameMap[a.name]) {
+    if (a.expr.type === "table" && a.expr.name === a.name && !nameMap[a.name] && !a.columns) {
       // Self-referential assignment (A <- A) where A is a real table — skip, it's a no-op
       continue;
     }
@@ -1534,21 +1587,31 @@ async function programToSQL(program: RAProgram, db?: DatabaseEngine): Promise<st
     // Rewrite the expression: replace table references with their current CTE aliases
     const rewrittenExpr = rewriteTableRefs(a.expr, nameMap);
     const sql = await nodeToSQL(rewrittenExpr, ctx);
-    const wrappedSQL = /^\w+$/.test(sql) ? `SELECT * FROM ${sql}` : sql;
+    const wrappedSQL = isBareName(sql) ? `SELECT * FROM ${sql}` : sql;
 
     // Determine the CTE name for this assignment
     assignCount[a.name] = (assignCount[a.name] || 0) + 1;
     const cteName = assignCount[a.name] > 1 ? `${a.name}_v${assignCount[a.name]}` : a.name;
     nameMap[a.name] = cteName;
 
-    ctes.push(`${cteName} AS (${wrappedSQL})`);
+    if (a.columns && ctx.db) {
+      const cols = await resolveColumns(wrappedSQL, ctx);
+      if (cols.length !== a.columns.length) {
+        throw new RAError(
+          `${a.name}(${a.columns.join(", ")}) ← … gives ${a.columns.length} column name(s), ` +
+          `but the relation has ${cols.length} column(s): [${cols.join(", ")}].`
+        );
+      }
+    }
+    const header = a.columns ? `${cteName}(${a.columns.join(", ")})` : cteName;
+    ctes.push(`${header} AS (${wrappedSQL})`);
     ctx.cteNames.add(cteName.toLowerCase());
   }
 
   // Rewrite the result expression with final name mappings
   const rewrittenResult = rewriteTableRefs(program.result, nameMap);
   const resultSQL = await nodeToSQL(rewrittenResult, ctx);
-  const wrappedResult = /^\w+$/.test(resultSQL) ? `SELECT * FROM ${resultSQL}` : resultSQL;
+  const wrappedResult = isBareName(resultSQL) ? `SELECT * FROM ${resultSQL}` : resultSQL;
 
   if (ctes.length === 0) {
     return wrappedResult;
