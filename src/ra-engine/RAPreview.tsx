@@ -22,7 +22,8 @@ import {
   UNARY_SYMBOLS, BINARY_SYMBOLS,
   LOGIC_KEYWORDS, UNARY_KEYWORD_SYMBOLS, BINARY_KEYWORD_SYMBOLS,
   IDENT_START, IDENT_CHAR,
-  esc, skipWs, highlightSubContent, extractBracketContent, extractImplicitSubscript,
+  esc, skipWs, skipBlank, highlightSubContent, extractBracketContent,
+  scanImplicitSubscript, hasComparison, normalizeRA, keywordLength,
 } from "./raShared";
 
 /**
@@ -78,25 +79,53 @@ function renderSubscriptHtml(content: string, tag: TagFn, sub: SubFn): string {
   return sub(highlightSubContent(content, makeSubWrap(tag)));
 }
 
-/** Consume a subscript and return [newIndex, html] */
-function consumeSubscript(code: string, i: number, tag: TagFn, sub: SubFn): [number, string] {
-  const beforeWs = i;
-  const wsI = skipWs(code, i);
+/** Join operators that take a condition (theta and outer joins) */
+const CONDITION_JOINS = new Set(["⋈", "⟕", "⟖", "⟗"]);
 
-  const [bracketI, bracketContent] = extractBracketContent(code, i);
-  if (bracketContent !== null) {
-    return [bracketI, renderSubscriptHtml(bracketContent, tag, sub)];
-  }
-
-  const [implI, implContent] = extractImplicitSubscript(code, wsI, beforeWs);
-  if (implContent !== null) {
-    return [implI, renderSubscriptHtml(implContent, tag, sub)];
-  }
-
-  return [beforeWs, ""];
+/** Whether a bracketed subscript ([…], {…} or _{…}) starts at i */
+function bracketAt(code: string, i: number): boolean {
+  if (code[i] === "[" || code[i] === "{") return true;
+  if (code[i] !== "_") return false;
+  const j = skipWs(code, i + 1);
+  return code[j] === "[" || code[j] === "{";
 }
 
-export function renderRAPreview(code: string, forExport = false): string {
+/** Consume a unary operator's subscript and return [newIndex, html] */
+function consumeSubscript(code: string, i: number, tag: TagFn, sub: SubFn, op: string): [number, string] {
+  // Bracketed: σ[…], σ {…}, σ_{…}, also on the next line (whitespace never matters)
+  const j = skipBlank(code, i);
+  if (bracketAt(code, j)) {
+    const [bracketI, bracketContent] = extractBracketContent(code, j);
+    if (bracketContent !== null) return [bracketI, renderSubscriptHtml(bracketContent, tag, sub)];
+  }
+  if (op === "δ") return [i, ""]; // δ has no subscript
+
+  // Implicit, as in lecture notation: σ age > 20 (R)
+  const implicit = scanImplicitSubscript(code, skipWs(code, i), op);
+  if (implicit) return [implicit[0], renderSubscriptHtml(implicit[1], tag, sub)];
+  return [i, ""];
+}
+
+/**
+ * Consume a binary operator's subscript, if any: a bracketed one after any
+ * operator, or an implicit condition after a join. Returns [newIndex, html].
+ */
+function consumeBinarySubscript(code: string, i: number, tag: TagFn, sub: SubFn, op: string): [number, string] {
+  const j = skipBlank(code, i);
+  if (bracketAt(code, j)) {
+    return consumeSubscript(code, j, tag, sub, op);
+  }
+  if (CONDITION_JOINS.has(op)) {
+    // R ⋈ R.id = S.id S: a subscript only if it is a condition, otherwise a natural join
+    const implicit = scanImplicitSubscript(code, skipWs(code, i), op);
+    if (implicit && hasComparison(implicit[1])) return [implicit[0], renderSubscriptHtml(implicit[1], tag, sub)];
+  }
+  return [i, ""];
+}
+
+export function renderRAPreview(rawCode: string, forExport = false): string {
+  // Same normalisation as the parser (pasted symbols, curly quotes), tabs shown as spaces
+  const code = normalizeRA(rawCode).replace(/\t/g, " ");
   const tag: TagFn = forExport ? makeExportTag() : cssTag;
   const sub: SubFn = forExport ? makeExportSub() : cssSub;
   const result: string[] = [];
@@ -117,35 +146,36 @@ export function renderRAPreview(code: string, forExport = false): string {
     }
 
     if (UNARY_SYMBOLS.has(code[i])) {
-      result.push(tag("op", esc(code[i])));
+      const op = code[i];
+      result.push(tag("op", esc(op)));
       i++;
-      const [newI, html] = consumeSubscript(code, i, tag, sub);
+      const [newI, html] = consumeSubscript(code, i, tag, sub, op);
       i = newI;
       result.push(html);
       continue;
     }
 
     if (code[i] === "|") {
-      if (i + 2 < code.length && (code[i + 1] === "X" || code[i + 1] === "x") && code[i + 2] === "|") {
+      const len = i + 2 < code.length && (code[i + 1] === "X" || code[i + 1] === "x") && code[i + 2] === "|" ? 3
+        : i + 3 < code.length && code[i + 1] === ">" && code[i + 2] === "<" && code[i + 3] === "|" ? 4
+          : 0;
+      if (len > 0) {
+        // |X| and |><| are joins too: render their condition as a subscript
         result.push(tag("op", "⋈"));
-        i += 3;
-        continue;
-      }
-      if (i + 3 < code.length && code[i + 1] === ">" && code[i + 2] === "<" && code[i + 3] === "|") {
-        result.push(tag("op", "⋈"));
-        i += 4;
+        const [newI, html] = consumeBinarySubscript(code, i + len, tag, sub, "⋈");
+        i = newI;
+        result.push(html);
         continue;
       }
     }
 
     if (BINARY_SYMBOLS.has(code[i])) {
-      result.push(tag("op", esc(code[i])));
+      const op = code[i];
+      result.push(tag(op === "←" ? "assign" : "op", esc(op)));
       i++;
-      if (i < code.length && (code[i] === "[" || code[i] === "{" || code[i] === "_")) {
-        const [newI, html] = consumeSubscript(code, i, tag, sub);
-        i = newI;
-        result.push(html);
-      }
+      const [newI, html] = consumeBinarySubscript(code, i, tag, sub, op);
+      i = newI;
+      result.push(html);
       continue;
     }
 
@@ -180,20 +210,23 @@ export function renderRAPreview(code: string, forExport = false): string {
     if (IDENT_START.test(code[i])) {
       let ident = "";
       while (i < code.length && IDENT_CHAR.test(code[i])) { ident += code[i]; i++; }
+      // sigma_{cond}: leave the _ for the subscript, it is decoration
+      const keepLen = keywordLength(ident, code.slice(i));
+      i -= ident.length - keepLen;
+      ident = ident.slice(0, keepLen);
       const lower = ident.toLowerCase();
       if (UNARY_KEYWORD_SYMBOLS[lower]) {
-        result.push(tag("op", UNARY_KEYWORD_SYMBOLS[lower]));
-        const [newI, html] = consumeSubscript(code, i, tag, sub);
+        const op = UNARY_KEYWORD_SYMBOLS[lower];
+        result.push(tag("op", op));
+        const [newI, html] = consumeSubscript(code, i, tag, sub, op);
         i = newI;
         result.push(html);
       } else if (BINARY_KEYWORD_SYMBOLS[lower]) {
-        result.push(tag("op", BINARY_KEYWORD_SYMBOLS[lower]));
-        const j = skipWs(code, i);
-        if (j < code.length && (code[j] === "[" || code[j] === "{" || code[j] === "_")) {
-          const [newI, html] = consumeSubscript(code, j, tag, sub);
-          i = newI;
-          result.push(html);
-        }
+        const op = BINARY_KEYWORD_SYMBOLS[lower];
+        result.push(tag("op", op));
+        const [newI, html] = consumeBinarySubscript(code, i, tag, sub, op);
+        i = newI;
+        result.push(html);
       } else if (LOGIC_KEYWORDS.has(lower)) {
         result.push(tag("logic", esc(ident)));
       } else {

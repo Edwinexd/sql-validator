@@ -21,4 +21,18 @@ describe("RAReference", () => {
     expect(screen.getByText("σ / sigma")).toBeTruthy();
     expect(screen.getByText("R ÷ S")).toBeTruthy();
   });
+
+  it("leads with lecture notation and explains what to hand in", () => {
+    render(<RAReference />);
+    fireEvent.click(screen.getByRole("button", { name: "raReference" }));
+    expect(screen.getByText("raIntro")).toBeTruthy();
+    expect(screen.getByText("σ age > 20 (R)")).toBeTruthy();
+    expect(screen.getByText("R ⋈ R.id = S.id S")).toBeTruthy();
+    expect(screen.getByText("raNoteHandIn")).toBeTruthy();
+    expect(screen.getByText("raNotePaste")).toBeTruthy();
+    const notation = screen.getByText("raNotation").parentElement!;
+    const notes = Array.from(notation.querySelectorAll("p span.font-sans")).map(n => n.textContent);
+    expect(notes[0]).toBe("raNoteImplicit");
+    expect(notes[1]).toBe("raNoteBrackets");
+  });
 });
