@@ -14,7 +14,7 @@ import { SqliteEngine } from "../database/sqliteEngine";
 import { PgliteEngine } from "../database/pgliteEngine";
 import type { DatabaseEngine } from "../database/types";
 import {
-  ExprGen, Rand, STYLES, canonical, evaluate, extractAssignments, printExpr, printTokens, schemaSQL, usesQualifiedRef,
+  ExprGen, Rand, STYLES, canonical, evaluate, extractAssignments, printExpr, printTokens, schemaSQL, usesQualifiedRef, joinStatements,
   type Node, type Style,
 } from "./raTestGen";
 
@@ -71,7 +71,7 @@ function programText(assignments: [string, Node][], result: Node, style: Style, 
   if (last && result.k === "var" && result.name === last[0] && rand.chance(0.5)) {
     return stmts.join(end);
   }
-  return [...stmts, printExpr(result, style, sep)].join(end);
+  return joinStatements([...stmts, printExpr(result, style, sep)], end);
 }
 
 const ENGINES = [

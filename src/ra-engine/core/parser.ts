@@ -226,6 +226,11 @@ export function parseProgram(toks: Token[], end: number): ProgramRes {
         //@ decreases toks.length - p
         p = p + 1;
       }
+      // `x ← R γ COUNT(*) (S)` groups by R; a statement that starts with γ needs a ";" before it
+      if (p === r.pos && kindAt(toks, p) === "GAMMA") {
+        return { tag: "err", message: "Write ';' before a statement that starts with γ at position " + `${posAt(toks, p, end)}` +
+          " (without it, the name before γ would be read as a grouping column)", pos: posAt(toks, p, end) };
+      }
       continue;
     }
     const r = parseUnion(toks, p, end);

@@ -166,4 +166,15 @@ describe("formal grammar (docs/ra-grammar.ebnf)", () => {
     expect(grammarAccepts(text)).toBe(true);
     expect(parserAccepts(text)).toBe(true);
   });
+
+  // A statement that starts with γ needs a ";" before it: `name γ …` is the prefix grouping form
+  it.each([
+    ["x ← R\nγ a (x)", false],
+    ["x ← R;\nγ a (x)", true],
+    ["x ← city γ COUNT(pnr) (Person)", true],
+    ["γ a (R)", true],
+  ] as const)("a statement starting with γ: %j accepted = %s", (text, accepted) => {
+    expect(grammarAccepts(text)).toBe(accepted);
+    expect(parserAccepts(text)).toBe(accepted);
+  });
 });

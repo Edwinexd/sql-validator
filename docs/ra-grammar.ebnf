@@ -62,12 +62,17 @@ CALL_LPAREN = ? "(" directly after an identifier ? ;
 
 (* ── Programs ─────────────────────────────────────────────────────────── *)
 
-(* Statements end at ";" or where a new assignment begins. A program of only
+(* Statements end at ";" or where a new statement begins. A program of only
    assignments shows the relation assigned last. Svar(a, b) ← … also names the
-   result's columns, in order. *)
+   result's columns, in order. A statement that starts with γ needs a ";"
+   before it: in x ← R γ COUNT(pnr) (S), R is a grouping column. *)
 program     = { ";" } , statements ;
-statements  = assignment , { ";" } , [ statements ]
+statements  = assignment , ";" , { ";" } , [ statements ]
+            | assignment , [ statements_no_gamma ]
             | expression , { ";" } ;
+statements_no_gamma = assignment , ";" , { ";" } , [ statements ]
+                 | assignment , [ statements_no_gamma ]
+                 | expression_no_gamma , { ";" } ;
 assignment  = IDENT , [ lparen , IDENT , { "," , IDENT } , ")" ] , "←" , expression ;
 
 (* ── Relation expressions, loosest binding first ──────────────────────── *)
@@ -75,6 +80,11 @@ assignment  = IDENT , [ lparen , IDENT , { "," , IDENT } , ")" ] , "←" , expre
 expression   = intersection , { ( "∪" | "−" ) , intersection } ;
 intersection = join , { "∩" , join } ;
 join         = unary , { join_op , unary } ;
+
+(* The same, not starting with γ *)
+expression_no_gamma   = intersection_no_gamma , { ( "∪" | "−" ) , intersection } ;
+intersection_no_gamma = join_no_gamma , { "∩" , join } ;
+join_no_gamma         = unary_no_gamma , { join_op , unary } ;
 
 (* ⋈ with no condition is the natural join. A condition after ⋈, ⟕, ⟖ or ⟗
    may be written in brackets or plainly (lecture notation):
@@ -85,15 +95,16 @@ join_op = "×" | "*" | "÷" | "⋉" | "⋊" | "▷"
 
 (* Every subscript can be written in brackets, σ[a = 1](R), or plainly,
    σ a = 1 (R): the subscript ends where the operand starts. *)
-unary = "σ" , subscript_condition , unary
-      | "π" , ( "[" , columns , "]" | columns ) , unary
-      | "ρ" , ( "[" , renaming , "]" | renaming ) , unary
-      | "γ" , ( "[" , grouping , "]" | grouping ) , unary
-      | "τ" , ( "[" , sorting , "]" | sorting ) , unary
-      | "δ" , unary
-      | columns , "γ" , ( "[" , aggregates , "]" | aggregates ) , unary
-      | IDENT
-      | lparen , expression , ")" ;
+unary = "γ" , ( "[" , grouping , "]" | grouping ) , unary
+      | unary_no_gamma ;
+unary_no_gamma = "σ" , subscript_condition , unary
+            | "π" , ( "[" , columns , "]" | columns ) , unary
+            | "ρ" , ( "[" , renaming , "]" | renaming ) , unary
+            | "τ" , ( "[" , sorting , "]" | sorting ) , unary
+            | "δ" , unary
+            | columns , "γ" , ( "[" , aggregates , "]" | aggregates ) , unary
+            | IDENT
+            | lparen , expression , ")" ;
 
 subscript_condition = "[" , condition , "]" | condition ;
 

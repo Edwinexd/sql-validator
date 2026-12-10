@@ -17,6 +17,7 @@ ghost predicate Chain(t: seq<Token>, s: int, asg: seq<Assignment>, p: int)
 
 lemma ChainStatements(t: seq<Token>, s: int, asg: seq<Assignment>, p: int, rest: seq<Assignment>, res: RANode)
   requires Chain(t, s, asg, p) && p < |t| && !K(t, p, TokKind.SEMICOLON) && GStatements(t, p, rest, res)
+  requires |asg| > 0 && !K(t, p - 1, TokKind.SEMICOLON) ==> !K(t, p, TokKind.GAMMA)
   ensures GStatements(t, s, asg + rest, res)
   decreases |asg|
 {
@@ -25,6 +26,10 @@ lemma ChainStatements(t: seq<Token>, s: int, asg: seq<Assignment>, p: int, rest:
       GAssignment(t, q, j, asg[|asg| - 1]) && GSemis(t, j, p);
     var rest' := [asg[|asg| - 1]] + rest;
     assert rest'[1..] == rest && rest'[0] == asg[|asg| - 1];
+    assert K(t, q, TokKind.IDENTIFIER);
+    assert q < j <= p <= |t| && GAssignment(t, q, j, rest'[0]) && GSemis(t, j, p) &&
+           p < |t| && !K(t, p, TokKind.SEMICOLON) && (!K(t, p - 1, TokKind.SEMICOLON) ==> !K(t, p, TokKind.GAMMA)) &&
+           GStatements(t, p, rest'[1..], res);
     assert GStatements(t, q, rest', res);
     ChainStatements(t, s, asg[..|asg| - 1], q, rest', res);
     assert asg[..|asg| - 1] + rest' == asg + rest;

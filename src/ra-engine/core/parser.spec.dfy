@@ -331,7 +331,8 @@ ghost predicate GAssignment(t: seq<Token>, i: int, j: int, a: Assignment)
 
 /**
  * statements = assignment , { ";" } , [ statements ] | expression , { ";" }, from i to the end.
- * The result is the final expression, or the relation assigned last.
+ * The result is the final expression, or the relation assigned last. A statement
+ * that starts with γ needs a ";" before it (in x ← R γ … (S), R is a grouping column).
  */
 ghost predicate GStatements(t: seq<Token>, i: int, asg: seq<Assignment>, res: RANode)
   decreases |asg|
@@ -339,7 +340,8 @@ ghost predicate GStatements(t: seq<Token>, i: int, asg: seq<Assignment>, res: RA
   (|asg| == 0 && exists j :: i < j <= |t| && GExpr(t, i, j, res) && GSemis(t, j, |t|)) ||
   (|asg| > 0 && (exists j, k :: i < j <= k <= |t| && GAssignment(t, i, j, asg[0]) && GSemis(t, j, k) &&
                    ((k == |t| && |asg| == 1 && res == RANode.table(asg[0].name)) ||
-                   (k < |t| && !K(t, k, TokKind.SEMICOLON) && GStatements(t, k, asg[1..], res)))))
+                   (k < |t| && !K(t, k, TokKind.SEMICOLON) && (!K(t, k - 1, TokKind.SEMICOLON) ==> !K(t, k, TokKind.GAMMA)) &&
+                    GStatements(t, k, asg[1..], res)))))
 }
 
 /** program = { ";" } , statements */

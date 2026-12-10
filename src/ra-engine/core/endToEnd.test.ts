@@ -15,7 +15,7 @@ import { PgliteEngine } from "../../database/pgliteEngine";
 import type { DatabaseEngine } from "../../database/types";
 import { compileVerified } from "./compile";
 import type { TableInfo } from "./engine";
-import { ExprGen, Rand, STYLES, canonical, evaluate, extractAssignments, printExpr, schemaSQL, type Node } from "../raTestGen";
+import { ExprGen, Rand, STYLES, canonical, evaluate, extractAssignments, printExpr, schemaSQL, joinStatements, type Node } from "../raTestGen";
 
 type Kind = "sqlite" | "postgresql";
 
@@ -106,7 +106,7 @@ describe.each([
     for (const node of expressions(kind === "sqlite" ? 41 : 42, Math.floor(cases / 2))) {
       const style = rand.pick(STYLES);
       const { assignments, result } = extractAssignments(node, rand, 0.4);
-      const text = [...assignments.map(([name, e]) => `${name} ← ${printExpr(e, style)}`), printExpr(result, style)].join("\n");
+      const text = joinStatements([...assignments.map(([name, e]) => `${name} ← ${printExpr(e, style)}`), printExpr(result, style)], "\n");
       await check(text, node, failures);
     }
     expect(failures.slice(0, 5)).toEqual([]);

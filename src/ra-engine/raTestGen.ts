@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 */
 
+import { lex } from "./core/lexer";
+
 /**
  * Test support for the RA engine: a seeded generator of random, well-typed
  * relational algebra expressions over a small schema, printers for every
@@ -793,4 +795,22 @@ export function usesQualifiedRef(node: Node): boolean {
     case "bin": return usesQualifiedRef(node.l) || usesQualifiedRef(node.r);
     default: return usesQualifiedRef(node.r);
   }
+}
+
+/**
+ * Join statements with a separator, adding ";" where the next statement starts
+ * with γ: without one, `x ← R` then `γ …` would read R as a grouping column.
+ */
+export function joinStatements(stmts: string[], sep: string | (() => string)): string {
+  let out = "";
+  stmts.forEach((stmt, k) => {
+    if (k > 0) {
+      const s = typeof sep === "string" ? sep : sep();
+      const l = lex(stmt);
+      const startsWithGamma = l.tag === "ok" && l.tokens.length > 0 && l.tokens[0].kind === "GAMMA";
+      out += startsWithGamma && !s.includes(";") ? ";" + s : s;
+    }
+    out += stmt;
+  });
+  return out;
 }
