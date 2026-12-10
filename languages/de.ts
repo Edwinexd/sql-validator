@@ -354,6 +354,13 @@ const de: LanguageDefinition = {
     110: "Gib Informationen über Kursdurchführungen aus, an denen kein Student mit Nachteilsausgleich teilgenommen hat! Zeige Modulkürzel, Modulname, Startdatum, Namen des Seminarraums und Namen des Dozenten!",
   },
 
+  raQuestionDescriptions: {
+    79: "Gib Personennummer, Namen und Ort der Personen aus, die keine Dozenten sind!",
+    80: "Gib Personennummer, Namen und Ort der Studierenden aus, die an keiner Kursdurchführung mit Startdatum im Jahr 2010 teilgenommen haben!",
+    81: "Gib Personennummer, Namen und Ort der Studierenden aus, die das Modul mit dem Kürzel Java1 nicht besucht haben!",
+    82: "Gib Personennummer, Namen und Ort der Studierenden aus, die das Modul mit dem Kürzel Log1 nicht besucht haben!",
+  },
+
   // ── UI Strings ───────────────────────────────────────────────
   ui: {
     question: "Frage",

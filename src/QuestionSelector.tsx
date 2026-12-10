@@ -7,7 +7,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Result } from "./utils";
-import { useLanguage, QuestionCategory } from "./i18n/context";
+import { useLanguage, QuestionCategory, QuestionResult } from "./i18n/context";
 
 export interface Category {
   id: number;
@@ -19,12 +19,28 @@ export interface Question {
   id: number;
   description: string;
   display_sequence: string;
-  result: {
-    columns: string[];
-    values: (string | number | null)[][];
-  };
+  result: QuestionResult;
   evaluable_result: Result;
   alternative_evaluable_results?: Result[];
+  ra?: QuestionCategory["questions"][number]["ra"];
+}
+
+const toEvaluable = (r: QuestionResult): Result => ({ columns: r.columns, data: r.values });
+
+/**
+ * The question as it is asked in the given editor mode: in RA mode, a question with an
+ * RA variant (one whose SQL answer has duplicate rows a set-valued RA answer cannot
+ * produce) is shown with that variant's wording and checked against its results.
+ */
+export function questionForMode(question: Question, mode: "sql" | "ra"): Question {
+  if (mode !== "ra" || !question.ra) return question;
+  return {
+    ...question,
+    description: question.ra.description,
+    result: question.ra.result,
+    evaluable_result: toEvaluable(question.ra.result),
+    alternative_evaluable_results: question.ra.alternative_results?.map(toEvaluable),
+  };
 }
 
 interface QuestionSelectorProps {

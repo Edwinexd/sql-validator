@@ -95,6 +95,8 @@ export interface LanguageDefinition {
   // ── Questions ────────────────────────────────────────────────
   /** Localized question descriptions, keyed by question ID (1-110) */
   questionDescriptions: Record<number, string>;
+  /** Wording of the relational-algebra variants, keyed by the IDs of questions that have one (`ra` in the oracle) */
+  raQuestionDescriptions?: Record<number, string>;
 
   // ── UI Strings ───────────────────────────────────────────────
   /** All translatable UI strings */

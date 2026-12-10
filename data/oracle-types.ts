@@ -105,6 +105,21 @@ export interface OracleQuestion {
    * Falls back to `alternativeQueries` if not provided.
    */
   pgAlternativeQueries?: string[];
+  /**
+   * Relational-algebra variant of the question, for questions whose SQL answer is a
+   * multiset that a set-valued RA answer cannot reproduce. Its reference queries give
+   * the expected result in RA mode; the language packs give its wording
+   * (`raQuestionDescriptions`). SQL mode keeps using the fields above.
+   */
+  ra?: OracleQueries;
+}
+
+/** Reference queries for one variant of a question (same fields and fallbacks as OracleQuestion). */
+export interface OracleQueries {
+  query: string;
+  alternativeQueries?: string[];
+  pgQuery?: string;
+  pgAlternativeQueries?: string[];
 }
 
 export interface OracleData {

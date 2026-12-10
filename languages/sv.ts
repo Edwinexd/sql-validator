@@ -354,6 +354,13 @@ const sv: LanguageDefinition = {
     110: "Ta fram information om kurstillfällen som ingen funktionshindrad student har deltagit i! Visa kurskod, kursnamn, startdatum, rumsnamn och lärarnamn!",
   },
 
+  raQuestionDescriptions: {
+    79: "Ta fram personnummer, namn och ort på personer som inte är lärare!",
+    80: "Ta fram personnummer, namn och ort på studenter som inte deltog i något kurstillfälle med startdatum under 2010!",
+    81: "Ta fram personnummer, namn och ort på studenter som inte har gått kursen med koden Java1!",
+    82: "Ta fram personnummer, namn och ort på studenter som inte har gått kursen med koden Log1!",
+  },
+
   // ── UI Strings ───────────────────────────────────────────────
   ui: {
     question: "Fråga",

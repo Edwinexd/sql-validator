@@ -354,6 +354,13 @@ const en: LanguageDefinition = {
     110: "Retrieve information about course instances in which no student with a disability has participated! Show course_code, course name, start_date, room name, and teacher name!",
   },
 
+  raQuestionDescriptions: {
+    79: "Retrieve person_id, name, and city for people who are not teachers!",
+    80: "Retrieve person_id, name, and city for students who did not participate in any course instance with a start date during 2010!",
+    81: "Retrieve person_id, name, and city for students who have not taken the course with code Java1!",
+    82: "Retrieve person_id, name, and city for students who have not taken the course with code LOG1!",
+  },
+
   // ── UI Strings ───────────────────────────────────────────────
   ui: {
     question: "Question",

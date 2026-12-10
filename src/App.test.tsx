@@ -71,7 +71,8 @@ vi.mock("./exportImage", () => ({
   renderExportSvg: vi.fn(() => ({ svg: "<svg/>", width: 1200, height: 400 })),
   downloadExportPng: vi.fn(async () => undefined),
 }));
-vi.mock("./QuestionSelector", () => ({
+vi.mock("./QuestionSelector", async importOriginal => ({
+  questionForMode: (await importOriginal<typeof import("./QuestionSelector")>()).questionForMode,
   default: ({ onSelect }: { onSelect: (question: typeof selectedQuestion) => void }) => <button onClick={() => onSelect(selectedQuestion)}>select-question</button>,
   getQuestion: () => selectedQuestion,
 }));
