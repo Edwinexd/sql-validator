@@ -7,6 +7,10 @@
       "src/ra-engine/core/spec.dfy",
       "src/ra-engine/core/checker.proof.dfy",
       "src/ra-engine/core/spec.examples.dfy"
+    ],
+    "src/ra-engine/core/parser.ts": [
+      "src/ra-engine/core/parser.spec.dfy",
+      "src/ra-engine/core/parser.proof.dfy"
     ]
   }
 }
