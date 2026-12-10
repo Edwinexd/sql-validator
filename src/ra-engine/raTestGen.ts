@@ -80,7 +80,15 @@ export interface Col {
   type: Ty;
   /** Literal pool for conditions on this column */
   domain: readonly Val[];
+  /**
+   * The relation names that may qualify this column (R.col), by the textbook
+   * and SQL rules: a table or ρ-renamed relation names its columns, and a
+   * column shared by a natural join keeps the names of both sides.
+   */
+  quals?: string[];
 }
+
+const withQuals = (cols: readonly Col[], quals: string[]): Col[] => cols.map(c => ({ ...c, quals }));
 
 const NAMES = ["anna", "bo", "cia", "dan", "eva"] as const;
 const CITIES = ["solna", "kista", "gamla stan"] as const;
@@ -190,7 +198,7 @@ export class ExprGen {
 
   table(): Typed {
     const name = this.rand.pick(Object.keys(TABLES));
-    return { node: { k: "table", name }, cols: TABLES[name].cols, stable: true };
+    return { node: { k: "table", name }, cols: withQuals(TABLES[name].cols, [name]), stable: true };
   }
 
   expr(depth: number): Typed {
@@ -219,32 +227,37 @@ export class ExprGen {
     return { k: "lit", v: v as number | string };
   }
 
-  private comparison(cols: Col[], qual?: string): Cond {
+  /** A reference to col, qualified by one of its relation names when `qualify` and it has any */
+  private ref(col: Col, qualify: boolean): Operand {
+    const quals = col.quals ?? [];
+    return qualify && quals.length > 0 ? { k: "col", name: col.name, qual: this.rand.pick(quals) } : { k: "col", name: col.name };
+  }
+
+  private comparison(cols: Col[], qualify = false): Cond {
     const r = this.rand;
     const col = r.pick(cols);
-    const left: Operand = { k: "col", name: col.name, qual };
+    const left = this.ref(col, qualify);
     const sameType = cols.filter(c => c.type === col.type && c.name !== col.name);
     const right: Operand = sameType.length > 0 && r.chance(0.25)
-      ? { k: "col", name: r.pick(sameType).name, qual }
+      ? this.ref(r.pick(sameType), qualify)
       : this.literal(col);
     const op = col.type === "int" ? r.pick(["=", "<>", "<", ">", "<=", ">=", "!="]) : r.pick(["=", "<>", "="]);
     return r.chance(0.2) ? { k: "cmp", l: right, op: flip(op), r: left } : { k: "cmp", l: left, op, r: right };
   }
 
-  condition(cols: Col[], depth = 2, qual?: string): Cond {
+  condition(cols: Col[], depth = 2, qualify = false): Cond {
     const r = this.rand;
-    if (depth <= 0 || r.chance(0.5)) return this.comparison(cols, qual);
+    if (depth <= 0 || r.chance(0.5)) return this.comparison(cols, qualify);
     const kind = r.pick(["and", "or", "not"] as const);
-    if (kind === "not") return { k: "not", a: this.condition(cols, depth - 1, qual) };
-    return { k: kind, a: this.condition(cols, depth - 1, qual), b: this.condition(cols, depth - 1, qual) };
+    if (kind === "not") return { k: "not", a: this.condition(cols, depth - 1, qualify) };
+    return { k: kind, a: this.condition(cols, depth - 1, qualify), b: this.condition(cols, depth - 1, qualify) };
   }
 
   // ── Unary ──
 
   private select(depth: number): Typed {
     const child = this.expr(depth - 1);
-    const qual = child.node.k === "renameRel" && this.rand.chance(0.6) ? child.node.name : undefined;
-    return { node: { k: "select", cond: this.condition(child.cols, 2, qual), r: child.node }, cols: child.cols, stable: child.stable };
+    return { node: { k: "select", cond: this.condition(child.cols, 2, this.rand.chance(0.35)), r: child.node }, cols: child.cols, stable: child.stable };
   }
 
   private project(depth: number): Typed {
@@ -268,10 +281,10 @@ export class ExprGen {
     const child = this.expr(depth - 1);
     const name = this.freshName("r");
     if (child.stable && this.rand.chance(0.4)) {
-      const cols = child.cols.map(c => ({ ...c, name: this.freshName("c") }));
+      const cols = child.cols.map(c => ({ ...c, name: this.freshName("c"), quals: [name] }));
       return { node: { k: "renameRel", name, cols: cols.map(c => c.name), r: child.node }, cols, stable: true };
     }
-    return { node: { k: "renameRel", name, r: child.node }, cols: child.cols, stable: child.stable };
+    return { node: { k: "renameRel", name, r: child.node }, cols: withQuals(child.cols, [name]), stable: child.stable };
   }
 
   private group(depth: number): Typed {
@@ -284,7 +297,7 @@ export class ExprGen {
       aggs.push({ fn: r.pick(["MIN", "MAX", "SUM"] as const), col: r.pick(ints).name, as: this.freshName("n") });
     }
     const intDomain = [0, 1, 2, 3, 25];
-    const cols: Col[] = [...by, ...aggs.map(a => ({ name: a.as, type: "int" as const, domain: intDomain }))];
+    const cols: Col[] = [...withQuals(by, []), ...aggs.map(a => ({ name: a.as, type: "int" as const, domain: intDomain }))];
     return { node: { k: "group", by: by.map(c => c.name), aggs, r: child.node }, cols, stable: true };
   }
 
@@ -338,14 +351,13 @@ export class ExprGen {
       const r = this.expr(depth - 1);
       const common = r.cols.filter(c => l.cols.some(lc => lc.name === c.name));
       if (common.length === 0) continue;
-      const cols = [...l.cols, ...r.cols.filter(c => !common.includes(c))];
-      return { node: { k: "bin", op: "natjoin", l: l.node, r: r.node }, cols, stable: false };
+      return { node: { k: "bin", op: "natjoin", l: l.node, r: r.node }, cols: naturalJoinCols(l.cols, r.cols), stable: false };
     }
     const person: Node = { k: "table", name: "person" };
     const student: Node = { k: "table", name: "student" };
     return {
       node: { k: "bin", op: "natjoin", l: person, r: student },
-      cols: [...TABLES.person.cols, TABLES.student.cols[1]],
+      cols: naturalJoinCols(withQuals(TABLES.person.cols, ["person"]), withQuals(TABLES.student.cols, ["student"])),
       stable: false,
     };
   }
@@ -374,7 +386,7 @@ export class ExprGen {
   private setOp(depth: number, op: "union" | "intersect" | "minus"): Typed {
     const l = this.expr(depth - 1);
     const r = this.compatible(depth - 1, l);
-    return { node: { k: "bin", op, l: l.node, r: r.node }, cols: l.cols, stable: l.stable };
+    return { node: { k: "bin", op, l: l.node, r: r.node }, cols: withQuals(l.cols, []), stable: l.stable };
   }
 
   private divide(depth: number): Typed {
@@ -389,7 +401,7 @@ export class ExprGen {
       ? { node: { k: "table", name: "oblig" } as Node, cols: TABLES.oblig.cols, stable: true }
       : this.compatible(depth - 1, divisorLike);
     const cols = l.cols.filter(c => !divisorCols.some(d => d.name === c.name));
-    return { node: { k: "bin", op: "divide", l: l.node, r: r.node }, cols, stable: l.stable };
+    return { node: { k: "bin", op: "divide", l: l.node, r: r.node }, cols: withQuals(cols, []), stable: l.stable };
   }
 
   private semi(depth: number, op: "lsemi" | "rsemi" | "anti"): Typed {
@@ -398,6 +410,15 @@ export class ExprGen {
     const out = op === "rsemi" ? r : l;
     return { node: { k: "bin", op, l: l.node, r: r.node }, cols: out.cols, stable: out.stable };
   }
+}
+
+/** The columns of l ⋈ r: l's, each shared one also qualified by r's names, then r's other columns */
+function naturalJoinCols(l: Col[], r: Col[]): Col[] {
+  const partner = (c: Col) => r.find(rc => rc.name === c.name);
+  return [
+    ...l.map(c => partner(c) ? { ...c, quals: [...(c.quals ?? []), ...(partner(c)!.quals ?? [])] } : c),
+    ...r.filter(rc => !l.some(c => c.name === rc.name)),
+  ];
 }
 
 function flip(op: string): string {
@@ -734,36 +755,41 @@ function print(node: Node, style: Style, out: string[]): void {
 
 /**
  * Move random subexpressions into assignments (V1 ← …). Returns the
- * statements in order and the remaining result expression. Relation renames
- * stay inline: a qualified reference (r1.col) needs the alias in scope.
+ * statements in order and the remaining result expression. A qualified
+ * reference (r1.col, person.col) needs the relation it names in scope, so
+ * relation renames, and everything under a σ with a qualified reference,
+ * stay inline.
  */
 export function extractAssignments(node: Node, rand: Rand, prob = 0.4): { assignments: [string, Node][]; result: Node } {
   const assignments: [string, Node][] = [];
-  const visit = (n: Node, isRoot: boolean): Node => {
+  const visit = (n: Node, isRoot: boolean, inline: boolean): Node => {
     let rebuilt: Node;
     switch (n.k) {
       case "table": case "var": return n;
-      case "bin": rebuilt = { ...n, l: visit(n.l, false), r: visit(n.r, false) }; break;
-      default: rebuilt = { ...n, r: visit(n.r, false) } as Node;
+      case "bin": rebuilt = { ...n, l: visit(n.l, false, inline), r: visit(n.r, false, inline) }; break;
+      case "select": rebuilt = { ...n, r: visit(n.r, false, inline || condQualified(n.cond)) }; break;
+      default: rebuilt = { ...n, r: visit(n.r, false, inline) } as Node;
     }
-    if (!isRoot && rebuilt.k !== "renameRel" && rand.chance(prob)) {
+    if (!isRoot && !inline && rebuilt.k !== "renameRel" && rand.chance(prob)) {
       const name = `v${assignments.length + 1}`;
       assignments.push([name, rebuilt]);
       return { k: "var", name };
     }
     return rebuilt;
   };
-  const result = visit(node, true);
+  const result = visit(node, true, false);
   return { assignments, result };
 }
 
 /** Whether a node references a relation-rename alias in a condition (r1.col) */
+function condQualified(c: Cond): boolean {
+  return c.k === "cmp" ? [c.l, c.r].some(o => o.k === "col" && !!o.qual) : c.k === "not" ? condQualified(c.a) : condQualified(c.a) || condQualified(c.b);
+}
+
 export function usesQualifiedRef(node: Node): boolean {
-  const inCond = (c: Cond): boolean =>
-    c.k === "cmp" ? [c.l, c.r].some(o => o.k === "col" && !!o.qual) : c.k === "not" ? inCond(c.a) : inCond(c.a) || inCond(c.b);
   switch (node.k) {
     case "table": case "var": return false;
-    case "select": return inCond(node.cond) || usesQualifiedRef(node.r);
+    case "select": return condQualified(node.cond) || usesQualifiedRef(node.r);
     case "bin": return usesQualifiedRef(node.l) || usesQualifiedRef(node.r);
     default: return usesQualifiedRef(node.r);
   }

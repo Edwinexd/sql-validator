@@ -1353,6 +1353,26 @@ method commonColumns(l: seq<Col>, r: seq<Col>) returns (res: PairsCheck)
   return PairsCheck.ok(pairs, keep);
 }
 
+method joinQuals(l: seq<Col>, r: seq<Col>, pairs: seq<Pair>) returns (res: seq<Col>)
+  ensures (|res| == |l|)
+{
+  var out := l;
+  var k := 0;
+  while (k < |pairs|)
+    invariant (0 <= k)
+    invariant (k <= |pairs|)
+    invariant (|out| == |l|)
+    decreases (|pairs| - k)
+  {
+    var p := pairs[k];
+    if ((((0 <= p.left) && (p.left < |out|)) && (0 <= p.right)) && (p.right < |r|)) {
+      out := out[p.left := Col(out[p.left].name, (out[p.left].quals + r[p.right].quals))];
+    }
+    k := (k + 1);
+  }
+  return out;
+}
+
 method alignColumns(l: seq<Col>, r: seq<Col>, what: string) returns (res: ColsCheck)
   ensures (match res { case ok(i_result_cols) => ((|i_result_cols| == |l|) && colsOk(i_result_cols, |r|)) case _ => true })
 {
@@ -1691,28 +1711,29 @@ method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: 
                     var i_t63 := columnList(r.cols);
                     return RelCheck.err((((("Natural join has no common columns between the two relations. Left columns: [" + i_t62) + "], Right columns: [") + i_t63) + "]. Use a cross product (\u00D7) if a cartesian product is intended, or a theta join (\u22C8[condition]) to specify the join condition."));
                   }
-                  var i_t64 := pickCols(r.cols, p.keep);
-                  return RelCheck.ok(RA.join(p.pairs, p.keep, l.e, r.e), (l.cols + i_t64));
+                  var i_t64 := joinQuals(l.cols, r.cols, p.pairs);
+                  var i_t65 := pickCols(r.cols, p.keep);
+                  return RelCheck.ok(RA.join(p.pairs, p.keep, l.e, r.e), (i_t64 + i_t65));
               }
           }
       }
     case _ =>
       if (((node.thetaJoin? || node.leftJoin?) || node.rightJoin?) || node.fullJoin?) {
-        var i_t65 := checkRel(node.left, db, env);
-        var l := i_t65;
+        var i_t66 := checkRel(node.left, db, env);
+        var l := i_t66;
         match l {
           case err(_) =>
             return l;
           case ok(_, _) =>
-            var i_t66 := checkRel(node.right, db, env);
-            var r := i_t66;
+            var i_t67 := checkRel(node.right, db, env);
+            var r := i_t67;
             match r {
               case err(_) =>
                 return r;
               case ok(_, _) =>
                 var cols := (l.cols + r.cols);
-                var i_t67 := checkCond(node.condition, cols);
-                var c := i_t67;
+                var i_t68 := checkCond(node.condition, cols);
+                var c := i_t68;
                 match c {
                   case err(_) =>
                     return RelCheck.err(c.message);
@@ -1729,21 +1750,21 @@ method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: 
         }
       }
       if ((node.union? || node.intersect?) || node.difference?) {
-        var i_t68 := checkRel(node.left, db, env);
-        var l := i_t68;
+        var i_t69 := checkRel(node.left, db, env);
+        var l := i_t69;
         match l {
           case err(_) =>
             return l;
           case ok(_, _) =>
-            var i_t69 := checkRel(node.right, db, env);
-            var r := i_t69;
+            var i_t70 := checkRel(node.right, db, env);
+            var r := i_t70;
             match r {
               case err(_) =>
                 return r;
               case ok(_, _) =>
                 var what := (if node.union? then "Union (\u222A)" else (if node.intersect? then "Intersect (\u2229)" else "Difference (\u2212)"));
-                var i_t70 := alignColumns(l.cols, r.cols, what);
-                var perm := i_t70;
+                var i_t71 := alignColumns(l.cols, r.cols, what);
+                var perm := i_t71;
                 match perm {
                   case err(_) =>
                     return RelCheck.err(perm.message);
@@ -1755,22 +1776,22 @@ method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: 
         }
       }
       if ((node.leftSemiJoin? || node.antiJoin?) || node.rightSemiJoin?) {
-        var i_t71 := checkRel(node.left, db, env);
-        var l := i_t71;
+        var i_t72 := checkRel(node.left, db, env);
+        var l := i_t72;
         match l {
           case err(_) =>
             return l;
           case ok(_, _) =>
-            var i_t72 := checkRel(node.right, db, env);
-            var r := i_t72;
+            var i_t73 := checkRel(node.right, db, env);
+            var r := i_t73;
             match r {
               case err(_) =>
                 return r;
               case ok(_, _) =>
                 match node {
                   case rightSemiJoin(_, _) =>
-                    var i_t73 := commonColumns(r.cols, l.cols);
-                    var p_2 := i_t73;
+                    var i_t74 := commonColumns(r.cols, l.cols);
+                    var p_2 := i_t74;
                     match p_2 {
                       case err(_) =>
                         return RelCheck.err(p_2.message);
@@ -1778,8 +1799,8 @@ method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: 
                         return RelCheck.ok(semi(false, p_2.pairs, r.e, l.e), r.cols);
                     }
                   case _ =>
-                    var i_t74 := commonColumns(l.cols, r.cols);
-                    var p := i_t74;
+                    var i_t75 := commonColumns(l.cols, r.cols);
+                    var p := i_t75;
                     match p {
                       case err(_) =>
                         return RelCheck.err(p.message);
@@ -1792,26 +1813,26 @@ method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: 
       }
       match node {
         case division(_, _) =>
-          var i_t75 := checkRel(node.left, db, env);
-          var l := i_t75;
+          var i_t76 := checkRel(node.left, db, env);
+          var l := i_t76;
           match l {
             case err(_) =>
               return l;
             case ok(_, _) =>
-              var i_t76 := checkRel(node.right, db, env);
-              var r := i_t76;
+              var i_t77 := checkRel(node.right, db, env);
+              var r := i_t77;
               match r {
                 case err(_) =>
                   return r;
                 case ok(_, _) =>
-                  var i_t77 := divisionColumns(l.cols, r.cols);
-                  var d := i_t77;
+                  var i_t78 := divisionColumns(l.cols, r.cols);
+                  var d := i_t78;
                   match d {
                     case err(_) =>
                       return RelCheck.err(d.message);
                     case ok(_, _) =>
-                      var i_t78 := pickCols(l.cols, d.keep);
-                      return RelCheck.ok(divide(d.keep, d.pairs, l.e, r.e), i_t78);
+                      var i_t79 := pickCols(l.cols, d.keep);
+                      return RelCheck.ok(divide(d.keep, d.pairs, l.e, r.e), i_t79);
                   }
               }
           }
@@ -1832,8 +1853,8 @@ method orderKeys(cols: seq<Col>, sorts: seq<SortColumn>) returns (res: OrderChec
     invariant forall k: nat :: ((k < |out|) ==> ((0 <= out[k].index) && (out[k].index < |cols|)))
     decreases (|sorts| - i)
   {
-    var i_t79 := resolveRef(cols, sorts[i].column);
-    var r := i_t79;
+    var i_t80 := resolveRef(cols, sorts[i].column);
+    var r := i_t80;
     match r {
       case err(_) =>
         return OrderCheck.err(r.message);
@@ -1857,20 +1878,20 @@ method compileProgram(program: Program, db: Database) returns (res': Compiled)
     decreases (|program.assignments| - i)
   {
     var a := program.assignments[i];
-    var i_t80 := checkRel(a.expr, db, env);
-    var r_2 := i_t80;
+    var i_t81 := checkRel(a.expr, db, env);
+    var r_2 := i_t81;
     match r_2 {
       case err(_) =>
         return Compiled.err(r_2.message);
       case ok(_, _) =>
         var names := a.columns;
-        var i_t81 := withQuals(r_2.cols, [a.name]);
-        var cols := i_t81;
+        var i_t82 := withQuals(r_2.cols, [a.name]);
+        var cols := i_t82;
         match names {
           case Some(i_names_val) =>
             if (|i_names_val| != |r_2.cols|) {
-              var i_t82 := columnList(r_2.cols);
-              return Compiled.err((((((((((a.name + "(") + SeqJoin(i_names_val, ", ")) + ") \u2190 \u2026 gives ") + ("" + NatToString(|i_names_val|))) + " column name(s), but the relation has ") + ("" + NatToString(|r_2.cols|))) + " column(s): [") + i_t82) + "]."));
+              var i_t83 := columnList(r_2.cols);
+              return Compiled.err((((((((((a.name + "(") + SeqJoin(i_names_val, ", ")) + ") \u2190 \u2026 gives ") + ("" + NatToString(|i_names_val|))) + " column name(s), but the relation has ") + ("" + NatToString(|r_2.cols|))) + " column(s): [") + i_t83) + "]."));
             }
             cols := namedCols(i_names_val, [a.name]);
           case None =>
@@ -1890,8 +1911,8 @@ method compileProgram(program: Program, db: Database) returns (res': Compiled)
         case err(_) =>
           return Compiled.err(r.message);
         case ok(_, _) =>
-          var i_t83 := orderKeys(r.cols, res.columns_sort);
-          var o := i_t83;
+          var i_t84 := orderKeys(r.cols, res.columns_sort);
+          var o := i_t84;
           match o {
             case err(_) =>
               return Compiled.err(o.message);

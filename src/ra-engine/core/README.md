@@ -18,6 +18,11 @@ checker, then `finalQuery`, the translation) → `printSql.ts` (the printer).
 | `engine.ts` `compileProgram` | Every program it accepts gives an expression that is `valid` against the catalog, with one name per result column. |
 | `engine.ts` `compileCorrect` | **For every well-formed database and every valid expression, the SQL query returns exactly the relational-algebra result: the same rows (as a set), each row once, under the user's column names.** |
 
+Not proven: that the checker accepts every valid expression. A valid
+expression it wrongly rejects gives an error, never a wrong result, but no
+proof rules it out. The generated tests in `../raTestGen.ts` guard against it,
+with their own model of which names may qualify each column.
+
 The theorem covers σ, π, ρ, δ, τ, ×, ⋈, θ-joins, ⟕ ⟖ ⟗, ∪ ∩ −, ⋉ ⋊ ▷, ÷ and γ,
 and assignments, which the checker inlines (their meaning is substitution).
 The two semantics it relates:

@@ -1042,6 +1042,27 @@ export function commonColumns(l: Col[], r: Col[]): PairsCheck {
   return { tag: "ok", pairs: pairs, keep: keep };
 }
 
+/**
+ * The left columns of a natural join, where each shared column also takes the
+ * qualifiers of its right partner: in Person ⋈ Teacher the shared id is both
+ * Person.id and Teacher.id.
+ */
+function joinQuals(l: Col[], r: Col[], pairs: Pair[]): Col[] {
+  //@ ensures \result.length === l.length
+  const out = [...l];
+  let k = 0;
+  while (k < pairs.length) {
+    //@ invariant 0 <= k && k <= pairs.length && out.length === l.length
+    //@ decreases pairs.length - k
+    const p = pairs[k];
+    if (0 <= p.left && p.left < out.length && 0 <= p.right && p.right < r.length) {
+      out[p.left] = { name: out[p.left].name, quals: [...out[p.left].quals, ...r[p.right].quals] };
+    }
+    k = k + 1;
+  }
+  return out;
+}
+
 /** The right operand's column order for ∪ ∩ −: by name if the names match, else by position */
 export function alignColumns(l: Col[], r: Col[], what: string): ColsCheck {
   //@ ensures \result.tag === "ok" ==> \result.cols.length === l.length && colsOk(\result.cols, r.length)
@@ -1244,7 +1265,7 @@ export function checkBinary(node: RANode, db: Database, env: Binding[]): RelChec
       return { tag: "err", message: "Natural join has no common columns between the two relations. Left columns: [" + columnList(l.cols) +
         "], Right columns: [" + columnList(r.cols) + "]. Use a cross product (×) if a cartesian product is intended, or a theta join (⋈[condition]) to specify the join condition." };
     }
-    return { tag: "ok", e: { tag: "join", pairs: p.pairs, keep: p.keep, left: l.e, right: r.e }, cols: [...l.cols, ...pickCols(r.cols, p.keep)] };
+    return { tag: "ok", e: { tag: "join", pairs: p.pairs, keep: p.keep, left: l.e, right: r.e }, cols: [...joinQuals(l.cols, r.cols, p.pairs), ...pickCols(r.cols, p.keep)] };
   }
   if (node.type === "thetaJoin" || node.type === "leftJoin" || node.type === "rightJoin" || node.type === "fullJoin") {
     const l = checkRel(node.left, db, env);

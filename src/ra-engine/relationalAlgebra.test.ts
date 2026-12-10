@@ -135,6 +135,11 @@ const EQUIVALENT: [string, string][] = [
   // composition and precedence
   ["σ[age > 20](Person ⋈ Student)", "SELECT * FROM Person NATURAL JOIN Student WHERE age > 20"],
   ["π[name](σ[city = 'Stockholm'](Person ⋈ Student))", "SELECT DISTINCT name FROM Person NATURAL JOIN Student WHERE city = 'Stockholm'"],
+  // a column shared by a natural join can be qualified by either relation
+  ["π[Student.id, name](Person ⋈ Student)", "SELECT DISTINCT Person.id, name FROM Person NATURAL JOIN Student"],
+  ["π[Person.id, program](Person ⋈ Student)", "SELECT DISTINCT Person.id, program FROM Person NATURAL JOIN Student"],
+  ["σ[Student.id = 2](Person ⋈ Student)", "SELECT * FROM Person NATURAL JOIN Student WHERE Person.id = 2"],
+  ["π[Student.id]((Person ⋈ Student) ⋈ ρ[x→id] σ[x = 1] A)", "SELECT DISTINCT Person.id FROM Person NATURAL JOIN Student WHERE Person.id = 1"],
   ["A ⋈ B ∪ C", "SELECT x, y FROM A NATURAL JOIN B UNION SELECT x, y FROM C"],
   ["A ∪ C ∩ A", "SELECT * FROM A UNION SELECT * FROM (SELECT * FROM C INTERSECT SELECT * FROM A) AS t"],
   // assignments
