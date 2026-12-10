@@ -12,7 +12,6 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  CONTEXTUAL_KEYWORDS,
   joinPieces,
   parseEBNF,
   type Piece,
@@ -40,11 +39,6 @@ function grammarAccepts(text: string): boolean | null {
   const l = lex(text);
   if (l.tag === "err") return null;
   return recognizer.accepts(terminalsOf(l.tokens));
-}
-
-function usesContextualKeyword(text: string): boolean {
-  const l = lex(text);
-  return l.tag === "ok" && terminalsOf(l.tokens).some(t => CONTEXTUAL_KEYWORDS.has(t));
 }
 
 describe("formal grammar (docs/ra-grammar.ebnf)", () => {
@@ -99,7 +93,7 @@ describe("formal grammar (docs/ra-grammar.ebnf)", () => {
   it("the parser accepts exactly the grammar's language on mutated sentences (8000 mutants)", () => {
     const rand = new Rand(9121);
     const gen = new SentenceGenerator(grammar, () => rand.next());
-    const vocabulary = Object.keys(SPELLINGS).filter(t => !CONTEXTUAL_KEYWORDS.has(t));
+    const vocabulary = Object.keys(SPELLINGS);
     const mismatches: string[] = [];
     let accepted = 0;
     let tested = 0;
@@ -120,7 +114,6 @@ describe("formal grammar (docs/ra-grammar.ebnf)", () => {
         else if (k < pieces.length) pieces[k] = { ...pieces[k], glued: !pieces[k].glued };
       }
       const text = joinPieces(pieces);
-      if (usesContextualKeyword(text)) continue;
       const expected = grammarAccepts(text);
       if (expected === null) continue;
       tested++;

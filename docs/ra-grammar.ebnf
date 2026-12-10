@@ -40,11 +40,12 @@
      "←"  ←, <-                       "→"  →, ->
      "and", "or", "not"               "<>"  <>, !=, ≠
      "<="  <=, ≤                      ">="  >=, ≥
-     "as", "asc", "desc": identifiers with that spelling (any case)
+     "as"  as                         "asc"  asc          "desc"  desc
 
    IDENT          a letter (a–z, A–Z, Latin-1 and Latin Extended letters such as
                   å ä ö, but not × or ÷) or "_", then letters, digits and "_".
-                  An identifier that is a keyword above is that keyword.
+                  A word that is a keyword above is that keyword, never an
+                  identifier: as, asc and desc are reserved too.
    NUMBER         digits, with "." allowed among them: 20, 2.5
    STRING         '...', where \ escapes the next character
    CALL_LPAREN    a "(" written directly after an identifier, with no space:
@@ -52,8 +53,7 @@
                   is an ordinary opening parenthesis (see lparen).
 
    An identifier followed by "←", or by a parenthesised list of identifiers
-   and then "←", always begins a new assignment rather than an operand.
-   "as", "asc" and "desc" act as keywords inside γ and τ subscripts. *)
+   and then "←", always begins a new assignment rather than an operand. *)
 
 IDENT       = ? identifier token ? ;
 NUMBER      = ? number token ? ;

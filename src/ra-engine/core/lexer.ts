@@ -14,7 +14,7 @@ export type TokKind =
   | "LEFTJOIN" | "RIGHTJOIN" | "FULLJOIN" | "LEFTSEMIJOIN" | "RIGHTSEMIJOIN" | "ANTIJOIN"
   | "LPAREN" | "RPAREN" | "LBRACKET" | "RBRACKET" | "COMMA" | "DOT" | "SEMICOLON"
   | "IDENTIFIER" | "NUMBER" | "STRING"
-  | "EQ" | "NEQ" | "LT" | "GT" | "LTE" | "GTE" | "AND" | "OR" | "NOT"
+  | "EQ" | "NEQ" | "LT" | "GT" | "LTE" | "GTE" | "AND" | "OR" | "NOT" | "AS" | "ASC" | "DESC"
   | "ARROW" | "ASSIGN"
   | "EOF"; // never emitted: the parser's lookahead past the last token
 
@@ -179,6 +179,10 @@ export function keywordKind(w: string): TokKind {
   if (equalsKeyword(w, "and")) return "AND";
   if (equalsKeyword(w, "or")) return "OR";
   if (equalsKeyword(w, "not")) return "NOT";
+  // Reserved: aggregate aliases and sort directions
+  if (equalsKeyword(w, "as")) return "AS";
+  if (equalsKeyword(w, "asc")) return "ASC";
+  if (equalsKeyword(w, "desc")) return "DESC";
   return "IDENTIFIER";
 }
 

@@ -147,6 +147,9 @@ function kindName(k: TokKind): string {
   if (k === "AND") return "AND";
   if (k === "OR") return "OR";
   if (k === "NOT") return "NOT";
+  if (k === "AS") return "AS";
+  if (k === "ASC") return "ASC";
+  if (k === "DESC") return "DESC";
   if (k === "ARROW") return "ARROW";
   if (k === "ASSIGN") return "ASSIGN";
   return "EOF";
@@ -634,10 +637,10 @@ function parseSubscriptSorts(toks: Token[], pos: number, end: number): SortRes {
     if (c.tag === "err") return { tag: "err", message: c.message, pos: c.pos };
     p = c.pos;
     let desc = false;
-    if (kindAt(toks, p) === "IDENTIFIER" && equalsWord(textAt(toks, p), "desc")) {
+    if (kindAt(toks, p) === "DESC") {
       desc = true;
       p = p + 1;
-    } else if (kindAt(toks, p) === "IDENTIFIER" && equalsWord(textAt(toks, p), "asc")) {
+    } else if (kindAt(toks, p) === "ASC") {
       p = p + 1;
     }
     sorts.push({ column: c.col, desc: desc });
@@ -754,7 +757,7 @@ function parseAggregates(toks: Token[], pos: number, end: number): AggsRes {
     if (kindAt(toks, q) !== "RPAREN") return { tag: "err", message: expectedErr(toks, q, "RPAREN", end), pos: posAt(toks, q, end) };
     q = q + 1;
     let alias: string | undefined = undefined;
-    if (kindAt(toks, q) === "IDENTIFIER" && equalsWord(textAt(toks, q), "as")) {
+    if (kindAt(toks, q) === "AS") {
       if (kindAt(toks, q + 1) !== "IDENTIFIER") return { tag: "err", message: expectedErr(toks, q + 1, "IDENTIFIER", end), pos: posAt(toks, q + 1, end) };
       alias = textAt(toks, q + 1);
       q = q + 2;
@@ -932,22 +935,6 @@ function parseValue(toks: Token[], pos: number, end: number, noCalls: boolean): 
 }
 
 // ─── Words ──────────────────────────────────────────────────────────────────
-
-/** ASCII-case-insensitive comparison with a lower-case ASCII word */
-function equalsWord(s: string, w: string): boolean {
-  //@ verify
-  if (s.length !== w.length) return false;
-  let i = 0;
-  while (i < s.length) {
-    //@ invariant 0 <= i && i <= s.length
-    //@ decreases s.length - i
-    let c = s.charCodeAt(i);
-    if (c >= 0x41 && c <= 0x5a) c = c + 32;
-    if (c !== w.charCodeAt(i)) return false;
-    i = i + 1;
-  }
-  return true;
-}
 
 /** ASCII upper case (aggregate names: COUNT, SUM, …) */
 function asciiUpper(s: string): string {

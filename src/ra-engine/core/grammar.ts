@@ -182,12 +182,9 @@ const TOKEN_TERMINAL: Record<string, string> = {
   LEFTSEMIJOIN: "⋉", RIGHTSEMIJOIN: "⋊", ANTIJOIN: "▷",
   RPAREN: ")", LBRACKET: "[", RBRACKET: "]", COMMA: ",", DOT: ".", SEMICOLON: ";",
   EQ: "=", NEQ: "<>", LT: "<", GT: ">", LTE: "<=", GTE: ">=",
-  AND: "and", OR: "or", NOT: "not", ARROW: "→", ASSIGN: "←",
+  AND: "and", OR: "or", NOT: "not", AS: "as", ASC: "asc", DESC: "desc", ARROW: "→", ASSIGN: "←",
   NUMBER: "NUMBER", STRING: "STRING",
 };
-
-/** Identifiers that act as keywords inside γ and τ subscripts */
-export const CONTEXTUAL_KEYWORDS = new Set(["as", "asc", "desc"]);
 
 /** The grammar terminal of every token (the end-of-input token dropped). */
 export function terminalsOf(tokens: Token[]): string[] {
@@ -195,8 +192,7 @@ export function terminalsOf(tokens: Token[]): string[] {
   tokens.forEach((tok, k) => {
     if (tok.kind === "EOF") return;
     if (tok.kind === "IDENTIFIER") {
-      const lower = tok.text.toLowerCase();
-      out.push(CONTEXTUAL_KEYWORDS.has(lower) ? lower : "IDENT");
+      out.push("IDENT");
       return;
     }
     if (tok.kind === "LPAREN") {

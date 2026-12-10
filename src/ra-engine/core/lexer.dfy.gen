@@ -9,7 +9,7 @@ function StringFromCharCode(n: int): string
   [n as char]
 }
 
-datatype TokKind = SIGMA | PI | RHO | GAMMA | TAU | DELTA | CROSS | STAR | NATJOIN | JOIN | UNION | INTERSECT | MINUS | DIVIDE | LEFTJOIN | RIGHTJOIN | FULLJOIN | LEFTSEMIJOIN | RIGHTSEMIJOIN | ANTIJOIN | LPAREN | RPAREN | LBRACKET | RBRACKET | COMMA | DOT | SEMICOLON | IDENTIFIER | NUMBER | STRING | EQ | NEQ | LT | GT | LTE | GTE | AND | OR | NOT | ARROW | ASSIGN | EOF
+datatype TokKind = SIGMA | PI | RHO | GAMMA | TAU | DELTA | CROSS | STAR | NATJOIN | JOIN | UNION | INTERSECT | MINUS | DIVIDE | LEFTJOIN | RIGHTJOIN | FULLJOIN | LEFTSEMIJOIN | RIGHTSEMIJOIN | ANTIJOIN | LPAREN | RPAREN | LBRACKET | RBRACKET | COMMA | DOT | SEMICOLON | IDENTIFIER | NUMBER | STRING | EQ | NEQ | LT | GT | LTE | GTE | AND | OR | NOT | AS | ASC | DESC | ARROW | ASSIGN | EOF
 
 datatype Token = Token(kind: TokKind, text: string, pos: int, end: int)
 
@@ -431,6 +431,18 @@ method keywordKind(w: string) returns (res: TokKind)
   if i_t30 {
     return TokKind.NOT;
   }
+  var i_t31 := equalsKeyword(w, "as");
+  if i_t31 {
+    return TokKind.AS;
+  }
+  var i_t32 := equalsKeyword(w, "asc");
+  if i_t32 {
+    return TokKind.ASC;
+  }
+  var i_t33 := equalsKeyword(w, "desc");
+  if i_t33 {
+    return TokKind.DESC;
+  }
   return TokKind.IDENTIFIER;
 }
 
@@ -458,8 +470,8 @@ method keywordAt(s: string, i: int, kw: string) returns (res: bool)
   if ((i + |kw|) > |s|) {
     return false;
   }
-  var i_t31 := equalsKeyword(s[i..(i + |kw|)], kw);
-  return i_t31;
+  var i_t34 := equalsKeyword(s[i..(i + |kw|)], kw);
+  return i_t34;
 }
 
 method lexNormalized(s: string) returns (res: LexResult)
@@ -488,8 +500,8 @@ method lexNormalized(s: string) returns (res: LexResult)
         i := (i + 1);
       }
     } else {
-      var i_t32 := isSpace(c);
-      if i_t32 {
+      var i_t35 := isSpace(c);
+      if i_t35 {
         i := (i + 1);
       } else if (c == 95) {
         i := (i + 1);
@@ -534,8 +546,8 @@ method lexNormalized(s: string) returns (res: LexResult)
           tokens := (tokens + [Token(kind, s[i..(i + 1)], pos, (i + 1))]);
           i := (i + 1);
         } else {
-          var i_t33 := symbolKind(c);
-          var sym := i_t33;
+          var i_t36 := symbolKind(c);
+          var sym := i_t36;
           if (!sym.IDENTIFIER?) {
             tokens := (tokens + [Token(sym, s[i..(i + 1)], pos, (i + 1))]);
             i := (i + 1);
@@ -561,8 +573,8 @@ method lexNormalized(s: string) returns (res: LexResult)
             tokens := (tokens + [Token(TokKind.STRING, text, pos, (j + 1))]);
             i := (j + 1);
           } else {
-            var i_t34 := isDigit(c);
-            if i_t34 {
+            var i_t37 := isDigit(c);
+            if i_t37 {
               var j := i;
               while ((j < |s|) && (isDigit((s[j] as int)) || ((s[j] as int) == 46)))
                 invariant (i <= j)
@@ -574,8 +586,8 @@ method lexNormalized(s: string) returns (res: LexResult)
               tokens := (tokens + [Token(TokKind.NUMBER, s[i..j], pos, j)]);
               i := j;
             } else {
-              var i_t35 := isIdentStart(c);
-              if i_t35 {
+              var i_t38 := isIdentStart(c);
+              if i_t38 {
                 var j := i;
                 while ((j < |s|) && isIdentChar((s[j] as int)))
                   invariant (i <= j)
@@ -592,28 +604,28 @@ method lexNormalized(s: string) returns (res: LexResult)
                 {
                   k := (k - 1);
                 }
-                var i_t36 := skipSpaces(s, j);
-                var after := i_t36;
-                var i_t37 := keywordKind(s[i..k]);
-                var bare := i_t37;
+                var i_t39 := skipSpaces(s, j);
+                var after := i_t39;
+                var i_t40 := keywordKind(s[i..k]);
+                var bare := i_t40;
                 if ((((k < j) && (!bare.IDENTIFIER?)) && (after < |s|)) && (((s[after] as int) == 91) || ((s[after] as int) == 123))) {
                   tokens := (tokens + [Token(bare, s[i..k], pos, j)]);
                   i := j;
                   continue;
                 }
                 var word := s[i..j];
-                var i_t38 := equalsKeyword(word, "natural");
-                var i_branch6 := ((i_t38 && (after > j)) && ((after + 4) <= |s|));
+                var i_t41 := equalsKeyword(word, "natural");
+                var i_branch6 := ((i_t41 && (after > j)) && ((after + 4) <= |s|));
                 if i_branch6 {
-                  var i_t39 := keywordAt(s, after, "join");
-                  i_branch6 := i_t39;
+                  var i_t42 := keywordAt(s, after, "join");
+                  i_branch6 := i_t42;
                 }
                 var i_branch8 := i_branch6;
                 if i_branch8 {
                   var i_branch7 := ((after + 4) >= |s|);
                   if !(i_branch7) {
-                    var i_t40 := isIdentChar((s[(after + 4)] as int));
-                    i_branch7 := !(i_t40);
+                    var i_t43 := isIdentChar((s[(after + 4)] as int));
+                    i_branch7 := !(i_t43);
                   }
                   i_branch8 := i_branch7;
                 }
@@ -622,8 +634,8 @@ method lexNormalized(s: string) returns (res: LexResult)
                   i := (after + 4);
                   continue;
                 }
-                var i_t41 := keywordKind(word);
-                tokens := (tokens + [Token(i_t41, word, pos, j)]);
+                var i_t44 := keywordKind(word);
+                tokens := (tokens + [Token(i_t44, word, pos, j)]);
                 i := j;
               } else {
                 return err((("Unexpected character '" + s[i..(i + 1)]) + "'"), pos);
@@ -639,7 +651,7 @@ method lexNormalized(s: string) returns (res: LexResult)
 
 method lex(input: string) returns (res: LexResult)
 {
-  var i_t43 := normalize(input);
-  var i_t42 := lexNormalized(i_t43);
-  return i_t42;
+  var i_t46 := normalize(input);
+  var i_t45 := lexNormalized(i_t46);
+  return i_t45;
 }
