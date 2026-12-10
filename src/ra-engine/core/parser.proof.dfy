@@ -15,9 +15,9 @@ ghost predicate Chain(t: seq<Token>, s: int, asg: seq<Assignment>, p: int)
                    GAssignment(t, q, j, asg[|asg| - 1]) && GSemis(t, j, p)))
 }
 
-lemma ChainStatements(t: seq<Token>, s: int, asg: seq<Assignment>, p: int, rest: seq<Assignment>, res: RANode)
+lemma {:isolate_assertions} ChainStatements(t: seq<Token>, s: int, asg: seq<Assignment>, p: int, rest: seq<Assignment>, res: RANode)
   requires Chain(t, s, asg, p) && p < |t| && !K(t, p, TokKind.SEMICOLON) && GStatements(t, p, rest, res)
-  requires |asg| > 0 && !K(t, p - 1, TokKind.SEMICOLON) ==> !K(t, p, TokKind.GAMMA)
+  requires |asg| > 0 && !K(t, p - 1, TokKind.SEMICOLON) ==> !K(t, p, TokKind.GAMMA) && !K(t, p, TokKind.LPAREN)
   ensures GStatements(t, s, asg + rest, res)
   decreases |asg|
 {
@@ -28,7 +28,7 @@ lemma ChainStatements(t: seq<Token>, s: int, asg: seq<Assignment>, p: int, rest:
     assert rest'[1..] == rest && rest'[0] == asg[|asg| - 1];
     assert K(t, q, TokKind.IDENTIFIER);
     assert q < j <= p <= |t| && GAssignment(t, q, j, rest'[0]) && GSemis(t, j, p) &&
-           p < |t| && !K(t, p, TokKind.SEMICOLON) && (!K(t, p - 1, TokKind.SEMICOLON) ==> !K(t, p, TokKind.GAMMA)) &&
+           p < |t| && !K(t, p, TokKind.SEMICOLON) && (!K(t, p - 1, TokKind.SEMICOLON) ==> !K(t, p, TokKind.GAMMA) && !K(t, p, TokKind.LPAREN)) &&
            GStatements(t, p, rest'[1..], res);
     assert GStatements(t, q, rest', res);
     ChainStatements(t, s, asg[..|asg| - 1], q, rest', res);
@@ -60,4 +60,22 @@ lemma ChainStart(t: seq<Token>, s: int, asg: seq<Assignment>, p: int)
   var q, j :| s <= q < j <= p && Chain(t, s, asg[..|asg| - 1], q) && q < |t| && !K(t, q, TokKind.SEMICOLON) &&
     GAssignment(t, q, j, asg[|asg| - 1]) && GSemis(t, j, p);
   if |asg| > 1 { ChainStart(t, s, asg[..|asg| - 1], q); }
+}
+
+// ─── Name lists ─────────────────────────────────────────────────────────────
+
+/** A list of names alternates identifiers and commas, so its length fixes its end */
+lemma NamesShape(t: seq<Token>, a: int, e: int, ns: seq<string>)
+  requires GNames(t, a, e, ns)
+  ensures |ns| >= 1 && e == a + 2 * |ns| - 1
+  ensures forall m :: 0 <= m < |ns| ==> K(t, a + 2 * m, TokKind.IDENTIFIER) && ns[m] == W(t, a + 2 * m)
+  ensures forall m :: 0 <= m < |ns| - 1 ==> K(t, a + 2 * m + 1, TokKind.COMMA)
+  decreases e - a
+{
+  if |ns| > 1 {
+    NamesShape(t, a, e - 2, ns[..|ns| - 1]);
+    forall m | 0 <= m < |ns| ensures K(t, a + 2 * m, TokKind.IDENTIFIER) && ns[m] == W(t, a + 2 * m) {
+      if m < |ns| - 1 { assert ns[m] == ns[..|ns| - 1][m]; }
+    }
+  }
 }

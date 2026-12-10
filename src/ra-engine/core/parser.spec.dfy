@@ -23,6 +23,13 @@ ghost predicate CallParen(t: seq<Token>, i: int)
 /** The text of an identifier at i */
 ghost function W(t: seq<Token>, i: int): string { if 0 <= i < |t| then t[i].text else "" }
 
+/** An identifier followed by "←", or by a parenthesised list of identifiers and then "←", begins an assignment */
+ghost predicate AssignStart(t: seq<Token>, i: int)
+{
+  K(t, i, TokKind.IDENTIFIER) &&
+  (K(t, i + 1, TokKind.ASSIGN) || exists k, ns {:trigger GParenNames(t, i + 1, k, ns)} :: GParenNames(t, i + 1, k, ns) && K(t, k, TokKind.ASSIGN))
+}
+
 /** ";" at every position in [i, j) */
 ghost predicate GSemis(t: seq<Token>, i: int, j: int)
 {
@@ -252,7 +259,7 @@ ghost predicate GUnary(t: seq<Token>, i: int, j: int, n: RANode)
 {
   (K(t, i, TokKind.LPAREN) && K(t, j - 1, TokKind.RPAREN) && i + 1 < j - 1 && GExpr(t, i + 1, j - 1, n)) ||
   match n
-  case table(name) => K(t, i, TokKind.IDENTIFIER) && j == i + 1 && name == W(t, i)
+  case table(name) => K(t, i, TokKind.IDENTIFIER) && j == i + 1 && name == W(t, i) && !AssignStart(t, i)
   case selection(c, r) =>
     K(t, i, TokKind.SIGMA) && exists k :: i + 1 < k < j && GSubCond(t, i + 1, k, c) && GUnary(t, k, j, r)
   case projection(cs, r) =>
@@ -332,7 +339,8 @@ ghost predicate GAssignment(t: seq<Token>, i: int, j: int, a: Assignment)
 /**
  * statements = assignment , { ";" } , [ statements ] | expression , { ";" }, from i to the end.
  * The result is the final expression, or the relation assigned last. A statement
- * that starts with γ needs a ";" before it (in x ← R γ … (S), R is a grouping column).
+ * that starts with γ or "(" needs a ";" before it, or it would continue the one before
+ * (in x ← R γ … (S), R is a grouping column).
  */
 ghost predicate GStatements(t: seq<Token>, i: int, asg: seq<Assignment>, res: RANode)
   decreases |asg|
@@ -340,7 +348,7 @@ ghost predicate GStatements(t: seq<Token>, i: int, asg: seq<Assignment>, res: RA
   (|asg| == 0 && exists j :: i < j <= |t| && GExpr(t, i, j, res) && GSemis(t, j, |t|)) ||
   (|asg| > 0 && (exists j, k :: i < j <= k <= |t| && GAssignment(t, i, j, asg[0]) && GSemis(t, j, k) &&
                    ((k == |t| && |asg| == 1 && res == RANode.table(asg[0].name)) ||
-                   (k < |t| && !K(t, k, TokKind.SEMICOLON) && (!K(t, k - 1, TokKind.SEMICOLON) ==> !K(t, k, TokKind.GAMMA)) &&
+                   (k < |t| && !K(t, k, TokKind.SEMICOLON) && (!K(t, k - 1, TokKind.SEMICOLON) ==> !K(t, k, TokKind.GAMMA) && !K(t, k, TokKind.LPAREN)) &&
                     GStatements(t, k, asg[1..], res)))))
 }
 

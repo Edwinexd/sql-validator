@@ -226,10 +226,11 @@ export function parseProgram(toks: Token[], end: number): ProgramRes {
         //@ decreases toks.length - p
         p = p + 1;
       }
-      // `x ← R γ COUNT(*) (S)` groups by R; a statement that starts with γ needs a ";" before it
-      if (p === r.pos && kindAt(toks, p) === "GAMMA") {
-        return { tag: "err", message: "Write ';' before a statement that starts with γ at position " + `${posAt(toks, p, end)}` +
-          " (without it, the name before γ would be read as a grouping column)", pos: posAt(toks, p, end) };
+      // A statement that starts with γ or "(" needs a ";" before it: without one it would
+      // continue the expression (x ← R γ COUNT(*) (S) groups by R; x ← ρ S (a) (R) renames a).
+      if (p === r.pos && (kindAt(toks, p) === "GAMMA" || kindAt(toks, p) === "LPAREN")) {
+        return { tag: "err", message: "Write ';' before a statement that starts with '" + textAt(toks, p) + "' at position " +
+          `${posAt(toks, p, end)}` + " (without it, the statement would continue the one before)", pos: posAt(toks, p, end) };
       }
       continue;
     }
@@ -471,6 +472,10 @@ function parseUnary(toks: Token[], pos: number, end: number): RelRes {
           return { tag: "ok", node: { type: "group", groupBy: cols.cols, aggregates: aggs.aggs, relation: r.node }, pos: r.pos };
         }
       }
+    }
+    // `y ← …` or `y(a) ← …` begins the next assignment, not an operand
+    if (isAssignmentStart(toks, pos)) {
+      return { tag: "err", message: "Expected a relation before the assignment to '" + textAt(toks, pos) + "' at position " + `${posAt(toks, pos, end)}`, pos: posAt(toks, pos, end) };
     }
     return { tag: "ok", node: { type: "table", name: textAt(toks, pos) }, pos: q };
   }

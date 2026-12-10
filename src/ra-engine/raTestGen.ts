@@ -799,7 +799,7 @@ export function usesQualifiedRef(node: Node): boolean {
 
 /**
  * Join statements with a separator, adding ";" where the next statement starts
- * with γ: without one, `x ← R` then `γ …` would read R as a grouping column.
+ * with γ or "(": without one it would continue the statement before.
  */
 export function joinStatements(stmts: string[], sep: string | (() => string)): string {
   let out = "";
@@ -807,8 +807,8 @@ export function joinStatements(stmts: string[], sep: string | (() => string)): s
     if (k > 0) {
       const s = typeof sep === "string" ? sep : sep();
       const l = lex(stmt);
-      const startsWithGamma = l.tag === "ok" && l.tokens.length > 0 && l.tokens[0].kind === "GAMMA";
-      out += startsWithGamma && !s.includes(";") ? ";" + s : s;
+      const first = l.tag === "ok" && l.tokens.length > 0 ? l.tokens[0].kind : "EOF";
+      out += (first === "GAMMA" || first === "LPAREN") && !s.includes(";") ? ";" + s : s;
     }
     out += stmt;
   });

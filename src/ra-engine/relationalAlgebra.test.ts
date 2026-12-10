@@ -1101,8 +1101,10 @@ describe.each(["sqlite", "postgresql"] as const)("lecture notation executed on %
     });
 
     it("a condition ending in a name, then the next statement starting with (", async () => {
-      const program = "A ← σ program = program\n(Student)\n(A) ⋈ (Person)";
+      const program = "A ← σ program = program\n(Student);\n(A) ⋈ (Person)";
       expect((await run(program)).values.length).toBe(3);
+      // Without the ";", (A) would continue the statement before
+      await expect(run("A ← σ program = program\n(Student)\n(A) ⋈ (Person)")).rejects.toThrow(/Write ';' before a statement/);
     });
 
     it("a function call needs its parenthesis right after the name", async () => {
