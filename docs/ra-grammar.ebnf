@@ -114,9 +114,9 @@ unary_next = "σ" , subscript_condition , operand
 
 subscript_condition = "[" , condition , "]" | condition ;
 
-(* ρ S (R) renames the relation, ρ S(a, b) (R) also its columns in order;
-   ρ a → b (R) renames columns. *)
-renaming = IDENT , [ lparen , IDENT , { "," , IDENT } , ")" ]
+(* ρ S (R) renames the relation, ρ S(a, b) (R) also its columns in order
+   (the "(" directly after S); ρ a → b (R) renames columns. *)
+renaming = IDENT , [ CALL_LPAREN , IDENT , { "," , IDENT } , ")" ]
          | mapping , { "," , mapping } ;
 mapping  = IDENT , "→" , IDENT ;
 
@@ -125,7 +125,7 @@ mapping  = IDENT , "→" , IDENT ;
 grouping   = columns , [ [ ";" | "," ] , aggregates ]
            | [ ";" ] , aggregates ;
 aggregates = aggregate , { "," , aggregate } ;
-aggregate  = IDENT , lparen , ( column | "*" ) , ")" , [ "as" , IDENT ] ;
+aggregate  = IDENT , CALL_LPAREN , ( column | "*" ) , ")" , [ "as" , IDENT ] ;
 
 (* τ age desc, name (Person) *)
 sorting  = sort_key , { "," , sort_key } ;

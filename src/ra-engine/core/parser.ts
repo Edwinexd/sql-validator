@@ -72,7 +72,8 @@ export type ProgramRes = { tag: "ok"; program: Program } | { tag: "err"; message
 /** Relation rename subscript: `S` or `S(a, b)`; none when it is column mappings */
 export type RelRenameRes =
   | { tag: "ok"; name: string; columns?: string[]; pos: number }
-  | { tag: "mappings" };
+  | { tag: "mappings" }
+  | { tag: "err"; message: string; pos: number };
 
 // ─── Token access ───────────────────────────────────────────────────────────
 
@@ -444,6 +445,7 @@ function parseUnary(toks: Token[], pos: number, end: number): RelRes {
   if (k === "RHO") {
     // ρ P (R), ρ P(a, b) (R), ρ[P](R): rename the relation (and maybe its columns)
     const rr = parseRelationRename(toks, q, end);
+    if (rr.tag === "err") return { tag: "err", message: rr.message, pos: rr.pos };
     if (rr.tag === "ok") {
       const r = parseSubscriptOperand(toks, rr.pos, end);
       if (r.tag === "err") return { tag: "err", message: r.message, pos: r.pos };
@@ -526,21 +528,20 @@ function parseRelationRename(toks: Token[], pos: number, end: number): RelRename
   const name = textAt(toks, p);
   const q = p + 1;
   if (kindAt(toks, q) === "ARROW" || kindAt(toks, q) === "DOT") return { tag: "mappings" };
+  // ρ S(a, b) (R): a "(" directly after the name lists the new column names;
+  // in ρ S (R) the parenthesis, after a space, is the operand
   let columns: string[] | undefined = undefined;
   let r = q;
-  if (kindAt(toks, q) === "LPAREN") {
-    // ρ P(a, b) (R) has a column list; in ρ P (R) the parenthesis is the operand
+  if (isCallParen(toks, q)) {
     const names = parseParenNames(toks, q, end);
-    if (names.tag === "ok" && (bracketed || startsOperand(toks, names.pos))) {
-      columns = names.names;
-      r = names.pos;
-    }
+    if (names.tag === "err") return { tag: "err", message: names.message, pos: names.pos };
+    columns = names.names;
+    r = names.pos;
   }
   if (bracketed) {
     if (kindAt(toks, r) !== "RBRACKET") return { tag: "mappings" };
     return { tag: "ok", name: name, columns: columns, pos: r + 1 };
   }
-  if (columns === undefined && !startsOperand(toks, r)) return { tag: "mappings" };
   return { tag: "ok", name: name, columns: columns, pos: r };
 }
 
@@ -689,35 +690,31 @@ function parseSubscriptSorts(toks: Token[], pos: number, end: number): SortRes {
   return { tag: "ok", sorts: sorts, pos: p };
 }
 
-/** γ subscript; implicit, `γ a (R)` leaves `(R)` as the operand */
+/** γ subscript, in brackets or plainly (γ a; COUNT(b) (R)) */
 function parseSubscriptGroup(toks: Token[], pos: number, end: number): GroupRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
   if (kindAt(toks, pos) === "LBRACKET") {
-    const g = parseGroupSpec(toks, pos + 1, end, true);
+    const g = parseGroupSpec(toks, pos + 1, end);
     if (g.tag === "err") return { tag: "err", message: g.message, pos: g.pos };
     if (kindAt(toks, g.pos) !== "RBRACKET") return { tag: "err", message: expectedErr(toks, g.pos, "RBRACKET", end), pos: posAt(toks, g.pos, end) };
     return { tag: "ok", groupBy: g.groupBy, aggs: g.aggs, pos: g.pos + 1 };
   }
-  const withAggs = parseGroupSpec(toks, pos, end, true);
-  if (withAggs.tag === "ok" && startsOperand(toks, withAggs.pos)) return withAggs;
-  const colsOnly = parseGroupSpec(toks, pos, end, false);
-  if (colsOnly.tag === "ok" && startsOperand(toks, colsOnly.pos)) return colsOnly;
-  return withAggs;
+  return parseGroupSpec(toks, pos, end);
 }
 
 /**
  * grouping = columns [ [";" | ","] aggregates ] | [";"] aggregates.
- * With allowAggs false, only grouping columns are read.
+ * A name with "(" directly after it is an aggregate, any other a grouping column.
  */
-function parseGroupSpec(toks: Token[], pos: number, end: number, allowAggs: boolean): GroupRes {
+function parseGroupSpec(toks: Token[], pos: number, end: number): GroupRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
   const groupBy: ColumnRef[] = [];
   let p = pos;
-  if (kindAt(toks, p) === "IDENTIFIER" && !(allowAggs && kindAt(toks, p + 1) === "LPAREN")) {
+  if (kindAt(toks, p) === "IDENTIFIER" && !isCallParen(toks, p + 1)) {
     // eslint-disable-next-line no-constant-condition
     while (true) {
       //@ invariant pos <= p && p <= toks.length
@@ -727,13 +724,9 @@ function parseGroupSpec(toks: Token[], pos: number, end: number, allowAggs: bool
       if (c.tag === "err") return { tag: "err", message: c.message, pos: c.pos };
       groupBy.push(c.col);
       p = c.pos;
-      if (!(kindAt(toks, p) === "COMMA" && kindAt(toks, p + 1) === "IDENTIFIER" && !(allowAggs && kindAt(toks, p + 2) === "LPAREN"))) break;
+      if (!(kindAt(toks, p) === "COMMA" && kindAt(toks, p + 1) === "IDENTIFIER" && !isCallParen(toks, p + 2))) break;
       p = p + 1;
     }
-  }
-  if (!allowAggs) {
-    if (groupBy.length === 0) return { tag: "err", message: "Grouping (γ) expects a column at position " + `${posAt(toks, p, end)}` + ", got '" + textAt(toks, p) + "'", pos: posAt(toks, p, end) };
-    return { tag: "ok", groupBy: groupBy, aggs: [], pos: p };
   }
   let separated = false;
   if (kindAt(toks, p) === "SEMICOLON") {
@@ -743,7 +736,7 @@ function parseGroupSpec(toks: Token[], pos: number, end: number, allowAggs: bool
     separated = true;
     p = p + 1;
   }
-  if (groupBy.length > 0 && !separated && kindAt(toks, p) !== "IDENTIFIER") {
+  if (groupBy.length > 0 && !separated && !(kindAt(toks, p) === "IDENTIFIER" && isCallParen(toks, p + 1))) {
     return { tag: "ok", groupBy: groupBy, aggs: [], pos: p };
   }
   const aggs = parseAggregates(toks, p, end);
@@ -778,7 +771,9 @@ function parseAggregates(toks: Token[], pos: number, end: number): AggsRes {
     //@ decreases toks.length - p
     if (kindAt(toks, p) !== "IDENTIFIER") return { tag: "err", message: expectedErr(toks, p, "IDENTIFIER", end), pos: posAt(toks, p, end) };
     const func = asciiUpper(textAt(toks, p));
-    if (kindAt(toks, p + 1) !== "LPAREN") return { tag: "err", message: expectedErr(toks, p + 1, "LPAREN", end), pos: posAt(toks, p + 1, end) };
+    if (!isCallParen(toks, p + 1)) {
+      return { tag: "err", message: "Expected '(' directly after " + textAt(toks, p) + " at position " + `${posAt(toks, p + 1, end)}`, pos: posAt(toks, p + 1, end) };
+    }
     let col: ColumnRef = { column: "*" };
     let q = p + 2;
     if (kindAt(toks, q) === "STAR") {

@@ -167,6 +167,8 @@ describe("formal grammar (docs/ra-grammar.ebnf)", () => {
     ["ρ S(a)", false],
     ["γ a(R)", false],
     ["γ a (R)", true],
+    ["γ COUNT (x) (R)", false],
+    ["γ a COUNT(x) R", true],
     ["π a(R)", true],
   ] as const)("a parenthesis directly after a name: %j accepted = %s", (text, accepted) => {
     expect(grammarAccepts(text)).toBe(accepted);
@@ -179,7 +181,10 @@ describe("formal grammar (docs/ra-grammar.ebnf)", () => {
     ["x ← R;\nγ a (x)", true],
     ["x ← city γ COUNT(pnr) (Person)", true],
     ["γ a (R)", true],
-    ["x ← ρ S (a) (R)", true],
+    ["γ COUNT (x) (R)", false],
+    ["γ a COUNT(x) R", true],
+    ["x ← ρ S(a) (R)", true],
+    ["x ← ρ S (a) (R)", false],
     ["x ← R\n(S)", false],
     ["x ← R;\n(S)", true],
   ] as const)("a statement starting with γ or (: %j accepted = %s", (text, accepted) => {

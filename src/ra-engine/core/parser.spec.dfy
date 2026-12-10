@@ -170,13 +170,13 @@ ghost predicate GMappings(t: seq<Token>, i: int, j: int, ms: seq<RenameMapping>)
 }
 
 /**
- * renaming = IDENT , [ lparen , IDENT , { "," , IDENT } , ")" ] | mapping , { "," , mapping }.
+ * renaming = IDENT , [ CALL_LPAREN , IDENT , { "," , IDENT } , ")" ] | mapping , { "," , mapping }.
  * The first renames the relation (and its columns, in order); the second renames columns.
  */
 ghost predicate GRenaming(t: seq<Token>, i: int, j: int, maps: seq<RenameMapping>, rel: Option<string>, names: Option<seq<string>>)
 {
   (maps == [] && rel == Some(W(t, i)) && K(t, i, TokKind.IDENTIFIER) &&
-   ((names.None? && j == i + 1) || (names.Some? && GParenNames(t, i + 1, j, names.value)))) ||
+   ((names.None? && j == i + 1) || (names.Some? && CallParen(t, i + 1) && GParenNames(t, i + 1, j, names.value)))) ||
   (rel.None? && names.None? && GMappings(t, i, j, maps))
 }
 
@@ -186,10 +186,10 @@ ghost predicate GSubRenaming(t: seq<Token>, i: int, j: int, maps: seq<RenameMapp
   (Bracketed(t, i, j) && GRenaming(t, i + 1, j - 1, maps, rel, names)) || GRenaming(t, i, j, maps, rel, names)
 }
 
-/** aggregate = IDENT , lparen , ( column | "*" ) , ")" , [ "as" , IDENT ] */
+/** aggregate = IDENT , CALL_LPAREN , ( column | "*" ) , ")" , [ "as" , IDENT ] */
 ghost predicate GAggregate(t: seq<Token>, i: int, j: int, a: AggregateExpr)
 {
-  K(t, i, TokKind.IDENTIFIER) && a.func == Upper(W(t, i)) && K(t, i + 1, TokKind.LPAREN) &&
+  K(t, i, TokKind.IDENTIFIER) && a.func == Upper(W(t, i)) && CallParen(t, i + 1) &&
   exists k :: i + 2 < k < j &&
     ((K(t, i + 2, TokKind.STAR) && k == i + 3 && a.column == ColumnRef(None, "*")) || GColumn(t, i + 2, k, a.column)) &&
     K(t, k, TokKind.RPAREN) &&
