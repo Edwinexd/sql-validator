@@ -4,7 +4,8 @@ The relational algebra engine, written as pure TypeScript in the
 [LemmaScript](https://github.com/midspiral/LemmaScript) subset. The TypeScript
 is the code that ships: `../relationalAlgebra.ts` (`raToSQL`) calls
 `compile.ts`. `lsc` translates the core to Dafny (`*.dfy.gen`), and the proofs
-(`*.dfy`, `engine.proof.dfy`) are checked by Dafny in CI (`verify_ci.yml`).
+(`*.dfy`, `engine.proof.dfy`, `spec.dfy`, `checker.proof.dfy`,
+`spec.examples.dfy`) are checked by Dafny in CI (`verify_ci.yml`).
 
 Pipeline: `lexer.ts` → `parser.ts` → `engine.ts` (`compileProgram`, the
 checker, then `finalQuery`, the translation) → `printSql.ts` (the printer).
@@ -15,13 +16,39 @@ checker, then `finalQuery`, the translation) → `printSql.ts` (the printer).
 |------|--------|
 | `lexer.ts` | Terminates. Every string access is in bounds. Every token lies inside the input, in order and without overlap. |
 | `parser.ts` | The mutually recursive descent terminates (measure: tokens left × 32 + level). Every token access is in bounds. Positions never move backwards. |
-| `engine.ts` `compileProgram` | Every program it accepts gives an expression that is `valid` against the catalog, with one name per result column. |
+| `engine.ts` `compileProgram` | **Exactly the programs valid by the specification `spec.dfy` are accepted, and each is resolved as the specification says** (`specAccepts`, `specMeaning`). The result is `valid` against the catalog, with one name per result column. |
 | `engine.ts` `compileCorrect` | **For every well-formed database and every valid expression, the SQL query returns exactly the relational-algebra result: the same rows (as a set), each row once, under the user's column names.** |
 
-Not proven: that the checker accepts every valid expression. A valid
-expression it wrongly rejects gives an error, never a wrong result, but no
-proof rules it out. The generated tests in `../raTestGen.ts` guard against it,
-with their own model of which names may qualify each column.
+Together: a program is rejected if and only if the specification calls it
+invalid, and an accepted program's SQL returns the relational-algebra result
+of the expression the specification gives it.
+
+### The specification (`spec.dfy`)
+
+`spec.dfy` says, operator by operator and independently of the checker's code,
+which programs are valid and what they mean: which column every name refers
+to, and each operator's columns and the relation names that qualify them.
+Read it to see the rules; `spec.examples.dfy` proves examples of them. In
+short:
+
+- A reference `c` or `R.c` must mean exactly one column: one called `c`
+  (ASCII letters ignore case), qualified by `R` if `R` is given. Unknown and
+  ambiguous references are invalid.
+- A table's columns are qualified by its name; `ρ S` and an assignment
+  `S ← …` qualify them by `S` instead.
+- In `R ⋈ S`, a shared column can be qualified by either `R` or `S`. A name
+  both sides have must occur once on each side.
+- `∪ ∩ −` need the same number of columns, matched by name when the left
+  names are distinct and each occurs once on the right, otherwise by
+  position.
+- In `R ÷ S`, each divisor column must be a dividend column of a name the
+  dividend has once, and the quotient must keep at least one column.
+- Course rule, stricter than some textbooks: a natural join needs a shared
+  column (write `×` for a product).
+
+The checker (`checker.proof.dfy` and the proof lines in `engine.dfy`) is
+proven against it in both directions. Not proven: that the specification
+matches the course's intent. That is for review, and the examples help.
 
 The theorem covers σ, π, ρ, δ, τ, ×, ⋈, θ-joins, ⟕ ⟖ ⟗, ∪ ∩ −, ⋉ ⋊ ▷, ÷ and γ,
 and assignments, which the checker inlines (their meaning is substitution).
@@ -49,6 +76,10 @@ repeated rows are allowed.
 - **The SQL model** (`evalQuery`) compared with SQLite and PostgreSQL.
 - **Reading the catalog** (`getSchema`).
 - **`lsc`'s translation to Dafny, and Dafny itself.**
+
+- **The parser's tree.** That the parser reads the text as the grammar says
+  is tested (`grammar.test.ts`), not proven. The checker's guarantees start
+  from the parser's syntax tree.
 
 How they are tested:
 - `endToEnd.test.ts` runs generated expressions over every operator, in every

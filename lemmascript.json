@@ -2,6 +2,11 @@
   "string-semantics": "javascript-utf16",
   "dafny-library": "local",
   "proof-files": {
-    "src/ra-engine/core/engine.ts": ["src/ra-engine/core/engine.proof.dfy"]
+    "src/ra-engine/core/engine.ts": [
+      "src/ra-engine/core/engine.proof.dfy",
+      "src/ra-engine/core/spec.dfy",
+      "src/ra-engine/core/checker.proof.dfy",
+      "src/ra-engine/core/spec.examples.dfy"
+    ]
   }
 }

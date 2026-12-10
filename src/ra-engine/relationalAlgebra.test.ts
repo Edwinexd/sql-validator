@@ -135,6 +135,8 @@ const EQUIVALENT: [string, string][] = [
   // composition and precedence
   ["σ[age > 20](Person ⋈ Student)", "SELECT * FROM Person NATURAL JOIN Student WHERE age > 20"],
   ["π[name](σ[city = 'Stockholm'](Person ⋈ Student))", "SELECT DISTINCT name FROM Person NATURAL JOIN Student WHERE city = 'Stockholm'"],
+  // ∪ ∩ − match by name only when the left names are distinct; otherwise by position
+  ["π[x, x](A) ∪ π[x, z](ρ[a→x, b→z](R1))", "SELECT x, x FROM A UNION SELECT a, b FROM R1"],
   // a column shared by a natural join can be qualified by either relation
   ["π[Student.id, name](Person ⋈ Student)", "SELECT DISTINCT Person.id, name FROM Person NATURAL JOIN Student"],
   ["π[Person.id, program](Person ⋈ Student)", "SELECT DISTINCT Person.id, program FROM Person NATURAL JOIN Student"],
@@ -156,6 +158,7 @@ const EQUIVALENT: [string, string][] = [
 
 /** Inputs that are not valid relational algebra for this database */
 const REJECTED: [string, RegExp][] = [
+  ["(A × ρ[x→y] π[x](C)) ÷ B", /more than one column 'y'/],
   ["", /Empty expression/],
   ["σ[](Person)", /./],
   ["σ[age > 20(Person)", /./],

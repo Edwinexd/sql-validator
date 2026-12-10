@@ -991,38 +991,46 @@ const EQ: CmpOp := CmpOp.eq
 method findTable(tables: seq<TableInfo>, name: string) returns (res: int)
   ensures (-1 <= res)
   ensures (res < |tables|)
+  ensures res == FirstTable(tables, name)
 {
   var i := 0;
   while (i < |tables|)
     invariant (0 <= i)
     invariant (i <= |tables|)
+    invariant forall k :: 0 <= k < i ==> !identEq(tables[k].name, name)
     decreases (|tables| - i)
   {
     var i_t0 := identEq(tables[i].name, name);
     if i_t0 {
+      FirstTableAt(tables, name, i);
       return i;
     }
     i := (i + 1);
   }
+  FirstTableNone(tables, name);
   return -1;
 }
 
 method findBinding(env: seq<Binding>, name: string) returns (res: int)
   ensures (-1 <= res)
   ensures (res < |env|)
+  ensures res == LastBinding(env, name)
 {
   var i := |env|;
   while (i > 0)
     invariant (0 <= i)
     invariant (i <= |env|)
+    invariant forall k :: i <= k < |env| ==> !identEq(env[k].name, name)
     decreases i
   {
     var i_t1 := identEq(env[(i - 1)].name, name);
     if i_t1 {
+      LastBindingAt(env, name, i - 1);
       return (i - 1);
     }
     i := (i - 1);
   }
+  LastBindingNone(env, name);
   return -1;
 }
 
@@ -1042,11 +1050,13 @@ method columnList(cols: seq<Col>) returns (res: string)
 }
 
 method hasQual(quals: seq<string>, q: string) returns (res: bool)
+  ensures res == exists x :: x in quals && identEq(x, q)
 {
   var i := 0;
   while (i < |quals|)
     invariant (0 <= i)
     invariant (i <= |quals|)
+    invariant forall k :: 0 <= k < i ==> !identEq(quals[k], q)
     decreases (|quals| - i)
   {
     var i_t2 := identEq(quals[i], q);
@@ -1055,10 +1065,13 @@ method hasQual(quals: seq<string>, q: string) returns (res: bool)
     }
     i := (i + 1);
   }
+  assert forall x :: x in quals ==> !identEq(x, q);
   return false;
 }
 
 method resolveColumn(cols: seq<Col>, table: string, column: string, qualified: bool) returns (res: IndexCheck)
+  ensures res.ok? <==> SpecResolve(cols, ColumnRef(if qualified then Some(table) else None, column)).Some?
+  ensures res.ok? ==> res.index == SpecResolve(cols, ColumnRef(if qualified then Some(table) else None, column)).value
   ensures (match res { case ok(i_result_index) => ((0 <= i_result_index) && (i_result_index < |cols|)) case _ => true })
 {
   var found := -1;
@@ -1070,6 +1083,8 @@ method resolveColumn(cols: seq<Col>, table: string, column: string, qualified: b
     invariant (-1 <= found)
     invariant (found < i)
     invariant ((count > 0) ==> (found >= 0))
+    invariant count == |DenotedBelow(cols, ColumnRef(if qualified then Some(table) else None, column), i)|
+    invariant count > 0 ==> found == DenotedBelow(cols, ColumnRef(if qualified then Some(table) else None, column), i)[0]
     decreases (|cols| - i)
   {
     var i_t3 := identEq(cols[i].name, column);
@@ -1082,6 +1097,8 @@ method resolveColumn(cols: seq<Col>, table: string, column: string, qualified: b
       }
       i_branch1 := i_branch0;
     }
+    assert i_branch1 == Denotes(cols, ColumnRef(if qualified then Some(table) else None, column), i);
+    DenotedStep(cols, ColumnRef(if qualified then Some(table) else None, column), i);
     if i_branch1 {
       if (count == 0) {
         found := i;
@@ -1102,6 +1119,8 @@ method resolveColumn(cols: seq<Col>, table: string, column: string, qualified: b
 }
 
 method resolveRef(cols: seq<Col>, ref: ColumnRef) returns (res: IndexCheck)
+  ensures res.ok? <==> SpecResolve(cols, ref).Some?
+  ensures res.ok? ==> res.index == SpecResolve(cols, ref).value
   ensures (match res { case ok(i_result_index) => ((0 <= i_result_index) && (i_result_index < |cols|)) case _ => true })
 {
   var t := ref.table;
@@ -1116,6 +1135,7 @@ method resolveRef(cols: seq<Col>, ref: ColumnRef) returns (res: IndexCheck)
 }
 
 method numberOk(s: string) returns (res: bool)
+  ensures res == SpecNumber(s)
 {
   if (|s| == 0) {
     return false;
@@ -1125,6 +1145,9 @@ method numberOk(s: string) returns (res: bool)
   while (i < |s|)
     invariant (0 <= i)
     invariant (i <= |s|)
+    invariant |s| > 0
+    invariant forall k :: 0 <= k < i ==> IsDigit(s[k]) || (IsDot(s, k) && k != 0 && k != |s| - 1)
+    invariant dots == DotsBelow(s, i)
     decreases (|s| - i)
   {
     var c := (s[i] as int);
@@ -1138,10 +1161,13 @@ method numberOk(s: string) returns (res: bool)
     }
     i := (i + 1);
   }
+  DotsAtMostOne(s, |s|);
   return (dots <= 1);
 }
 
 method checkScalar(v: ValueExpr, cols: seq<Col>) returns (res: ScalarCheck)
+  ensures res.ok? <==> SpecScalar(v, cols).Some?
+  ensures res.ok? ==> res.s == SpecScalar(v, cols).value
   ensures (match res { case ok(i_result_s) => scalarOk(i_result_s, |cols|) case _ => true })
 {
   match v {
@@ -1175,6 +1201,8 @@ method checkScalar(v: ValueExpr, cols: seq<Col>) returns (res: ScalarCheck)
 }
 
 method checkArgs(args: seq<ValueExpr>, cols: seq<Col>) returns (res: ArgsCheck)
+  ensures res.ok? <==> SpecArgs(args, cols).Some?
+  ensures res.ok? ==> res.args == SpecArgs(args, cols).value
   ensures (match res { case ok(i_result_args) => forall k: nat :: ((k < |i_result_args|) ==> scalarOk(i_result_args[k], |cols|)) case _ => true })
 {
   var out: seq<Scalar> := [];
@@ -1183,6 +1211,8 @@ method checkArgs(args: seq<ValueExpr>, cols: seq<Col>) returns (res: ArgsCheck)
     invariant (0 <= i)
     invariant (i <= |args|)
     invariant forall k: nat :: ((k < |out|) ==> scalarOk(out[k], |cols|))
+    invariant forall k :: 0 <= k < i ==> SpecScalar(args[k], cols).Some?
+    invariant out == seq(i, k requires 0 <= k < i => SpecScalar(args[k], cols).value)
     decreases (|args| - i)
   {
     var i_t11 := checkScalar(args[i], cols);
@@ -1199,6 +1229,8 @@ method checkArgs(args: seq<ValueExpr>, cols: seq<Col>) returns (res: ArgsCheck)
 }
 
 method checkCond(c: ConditionNode, cols: seq<Col>) returns (res: CondCheck)
+  ensures res.ok? <==> SpecCond(c, cols).Some?
+  ensures res.ok? ==> res.c == SpecCond(c, cols).value
   ensures (match res { case ok(i_result_c) => condOk(i_result_c, |cols|) case _ => true })
 {
   match c {
@@ -1264,6 +1296,8 @@ method checkCond(c: ConditionNode, cols: seq<Col>) returns (res: CondCheck)
 }
 
 method resolveAll(cols: seq<Col>, refs: seq<ColumnRef>) returns (res: ColsCheck)
+  ensures res.ok? <==> SpecRefs(cols, refs).Some?
+  ensures res.ok? ==> res.cols == SpecRefs(cols, refs).value
   ensures (match res { case ok(i_result_cols) => (colsOk(i_result_cols, |cols|) && (|i_result_cols| == |refs|)) case _ => true })
 {
   var out: seq<int> := [];
@@ -1273,6 +1307,8 @@ method resolveAll(cols: seq<Col>, refs: seq<ColumnRef>) returns (res: ColsCheck)
     invariant (i <= |refs|)
     invariant (|out| == i)
     invariant colsOk(out, |cols|)
+    invariant forall k :: 0 <= k < i ==> SpecResolve(cols, refs[k]).Some?
+    invariant out == seq(i, k requires 0 <= k < i => SpecResolve(cols, refs[k]).value)
     decreases (|refs| - i)
   {
     var i_t20 := resolveRef(cols, refs[i]);
@@ -1289,12 +1325,14 @@ method resolveAll(cols: seq<Col>, refs: seq<ColumnRef>) returns (res: ColsCheck)
 }
 
 method countNamed(cols: seq<Col>, name: string) returns (res: int)
+  ensures res == Occ(cols, name)
 {
   var n := 0;
   var i := 0;
   while (i < |cols|)
     invariant (0 <= i)
     invariant (i <= |cols|)
+    invariant n == OccBelow(cols, name, i)
     decreases (|cols| - i)
   {
     var i_t21 := identEq(cols[i].name, name);
@@ -1307,6 +1345,8 @@ method countNamed(cols: seq<Col>, name: string) returns (res: int)
 }
 
 method commonColumns(l: seq<Col>, r: seq<Col>) returns (res: PairsCheck)
+  ensures res.ok? <==> SharedOnce(l, r)
+  ensures res.ok? ==> res.pairs == SharedBelow(l, r, |r|) && res.keep == UnsharedBelow(l, r, |r|)
   ensures (match res { case ok(i_result_pairs, i_result_keep) => (pairsOk(i_result_pairs, |l|, |r|) && colsOk(i_result_keep, |r|)) case _ => true })
 {
   var pairs: seq<Pair> := [];
@@ -1317,6 +1357,8 @@ method commonColumns(l: seq<Col>, r: seq<Col>) returns (res: PairsCheck)
     invariant (j <= |r|)
     invariant pairsOk(pairs, |l|, |r|)
     invariant colsOk(keep, |r|)
+    invariant forall jj :: 0 <= jj < j && Occ(l, r[jj].name) > 0 ==> Occ(l, r[jj].name) == 1 && Occ(r, r[jj].name) == 1
+    invariant pairs == SharedBelow(l, r, j) && keep == UnsharedBelow(l, r, j)
     decreases (|r| - j)
   {
     var found := -1;
@@ -1326,6 +1368,8 @@ method commonColumns(l: seq<Col>, r: seq<Col>) returns (res: PairsCheck)
       invariant (i <= |l|)
       invariant (-1 <= found)
       invariant (found < |l|)
+      invariant found == -1 <==> forall k :: 0 <= k < i ==> !identEq(l[k].name, r[j].name)
+      invariant found >= 0 ==> identEq(l[found].name, r[j].name)
       decreases (|l| - i)
     {
       var i_t22 := identEq(l[i].name, r[j].name);
@@ -1334,6 +1378,10 @@ method commonColumns(l: seq<Col>, r: seq<Col>) returns (res: PairsCheck)
       }
       i := (i + 1);
     }
+    OccBelowZero(l, r[j].name, |l|);
+    IndexOfFacts(l, r[j].name);
+    IdentEqRefl(r[j].name);
+    OccBelowPos(r, r[j].name, |r|, j);
     if (found >= 0) {
       var i_t23 := countNamed(l, r[j].name);
       var i_branch2 := (i_t23 > 1);
@@ -1344,6 +1392,7 @@ method commonColumns(l: seq<Col>, r: seq<Col>) returns (res: PairsCheck)
       if i_branch2 {
         return PairsCheck.err((("Column '" + r[j].name) + "' appears more than once; rename it with \u03C1 before joining"));
       }
+      OccOnce(l, r[j].name, found, IndexOf(l, r[j].name));
       pairs := (pairs + [Pair(found, j)]);
     } else {
       keep := (keep + [j]);
@@ -1353,33 +1402,60 @@ method commonColumns(l: seq<Col>, r: seq<Col>) returns (res: PairsCheck)
   return PairsCheck.ok(pairs, keep);
 }
 
-method joinQuals(l: seq<Col>, r: seq<Col>, pairs: seq<Pair>) returns (res: seq<Col>)
-  ensures (|res| == |l|)
+method firstNamed(cols: seq<Col>, name: string) returns (res: int)
+  ensures (-1 <= res)
+  ensures (res < |cols|)
+  ensures res == IndexOf(cols, name)
 {
-  var out := l;
-  var k := 0;
-  while (k < |pairs|)
-    invariant (0 <= k)
-    invariant (k <= |pairs|)
-    invariant (|out| == |l|)
-    decreases (|pairs| - k)
+  var i := 0;
+  while (i < |cols|)
+    invariant (0 <= i)
+    invariant (i <= |cols|)
+    invariant forall k :: 0 <= k < i ==> !identEq(cols[k].name, name)
+    decreases (|cols| - i)
   {
-    var p := pairs[k];
-    if ((((0 <= p.left) && (p.left < |out|)) && (0 <= p.right)) && (p.right < |r|)) {
-      out := out[p.left := Col(out[p.left].name, (out[p.left].quals + r[p.right].quals))];
+    var i_t25 := identEq(cols[i].name, name);
+    if i_t25 {
+      IndexOfAt(cols, name, i);
+      return i;
     }
-    k := (k + 1);
+    i := (i + 1);
+  }
+  IndexOfNone(cols, name);
+  return -1;
+}
+
+method joinQuals(l: seq<Col>, r: seq<Col>) returns (res: seq<Col>)
+  ensures (|res| == |l|)
+  ensures res == JoinLeftCols(l, r)
+{
+  var out: seq<Col> := [];
+  var i := 0;
+  while (i < |l|)
+    invariant (0 <= i)
+    invariant (i <= |l|)
+    invariant (|out| == i)
+    invariant out == JoinLeftCols(l, r)[..i]
+    decreases (|l| - i)
+  {
+    var i_t26 := firstNamed(r, l[i].name);
+    var j := i_t26;
+    OccIndexOf(r, l[i].name);
+    out := (out + [(if (j >= 0) then Col(l[i].name, (l[i].quals + r[j].quals)) else l[i])]);
+    i := (i + 1);
   }
   return out;
 }
 
 method alignColumns(l: seq<Col>, r: seq<Col>, what: string) returns (res: ColsCheck)
+  ensures |l| != |r| ==> res.err?
+  ensures |l| == |r| ==> res == ColsCheck.ok(SpecAlign(l, r))
   ensures (match res { case ok(i_result_cols) => ((|i_result_cols| == |l|) && colsOk(i_result_cols, |r|)) case _ => true })
 {
   if (|l| != |r|) {
-    var i_t25 := columnList(l);
-    var i_t26 := columnList(r);
-    return ColsCheck.err((((((((((what + " requires both sides to have the same number of columns. Left has ") + ("" + NatToString(|l|))) + " column(s): [") + i_t25) + "], right has ") + ("" + NatToString(|r|))) + " column(s): [") + i_t26) + "]."));
+    var i_t27 := columnList(l);
+    var i_t28 := columnList(r);
+    return ColsCheck.err((((((((((what + " requires both sides to have the same number of columns. Left has ") + ("" + NatToString(|l|))) + " column(s): [") + i_t27) + "], right has ") + ("" + NatToString(|r|))) + " column(s): [") + i_t28) + "]."));
   }
   var perm: seq<int> := [];
   var byName := true;
@@ -1389,6 +1465,8 @@ method alignColumns(l: seq<Col>, r: seq<Col>, what: string) returns (res: ColsCh
     invariant (i <= |l|)
     invariant (|perm| == i)
     invariant colsOk(perm, |r|)
+    invariant byName <==> forall k :: 0 <= k < i ==> Occ(r, l[k].name) == 1 && Occ(l, l[k].name) == 1
+    invariant byName ==> perm == seq(i, k requires 0 <= k < i => IndexOf(r, l[k].name))
     decreases (|l| - i)
   {
     var found := -1;
@@ -1399,31 +1477,45 @@ method alignColumns(l: seq<Col>, r: seq<Col>, what: string) returns (res: ColsCh
       invariant (j <= |r|)
       invariant (-1 <= found)
       invariant (found < |r|)
+      invariant count == OccBelow(r, l[i].name, j)
+      invariant found == -1 <==> count == 0
+      invariant found >= 0 ==> identEq(r[found].name, l[i].name)
       decreases (|r| - j)
     {
-      var i_t27 := identEq(l[i].name, r[j].name);
-      if i_t27 {
+      var i_t29 := identEq(l[i].name, r[j].name);
+      IdentEqSym(l[i].name, r[j].name);
+      if i_t29 {
         found := j;
         count := (count + 1);
       }
       j := (j + 1);
     }
-    if ((count != 1) || (found < 0)) {
+    IndexOfFacts(r, l[i].name);
+    if count == 1 { OccOnce(r, l[i].name, found, IndexOf(r, l[i].name)); }
+    var i_branch3 := ((count != 1) || (found < 0));
+    if !(i_branch3) {
+      var i_t30 := countNamed(l, l[i].name);
+      i_branch3 := (i_t30 != 1);
+    }
+    if i_branch3 {
       byName := false;
     }
     perm := (perm + [(if (found >= 0) then found else i)]);
     i := (i + 1);
   }
+  DistinctOcc(l);
   if byName {
     return ColsCheck.ok(perm);
   }
-  var i_t28 := range(|l|);
+  var i_t31 := range(|l|);
   RangeOk(|l|);
   RangeFacts(|l|);
-  return ColsCheck.ok(i_t28);
+  return ColsCheck.ok(i_t31);
 }
 
 method divisionColumns(l: seq<Col>, r: seq<Col>) returns (res: PairsCheck)
+  ensures res.ok? <==> DivisorOk(l, r) && |QuotientBelow(l, r, |l|)| > 0
+  ensures res.ok? ==> res.pairs == seq(|r|, j requires 0 <= j < |r| => Pair(IndexOf(l, r[j].name), j)) && res.keep == QuotientBelow(l, r, |l|)
   ensures (match res { case ok(i_result_pairs, i_result_keep) => (pairsOk(i_result_pairs, |l|, |r|) && colsOk(i_result_keep, |l|)) case _ => true })
 {
   var pairs: seq<Pair> := [];
@@ -1432,6 +1524,8 @@ method divisionColumns(l: seq<Col>, r: seq<Col>) returns (res: PairsCheck)
     invariant (0 <= j)
     invariant (j <= |r|)
     invariant pairsOk(pairs, |l|, |r|)
+    invariant forall jj :: 0 <= jj < j ==> Occ(l, r[jj].name) == 1
+    invariant pairs == seq(j, jj requires 0 <= jj < j => Pair(IndexOf(l, r[jj].name), jj))
     decreases (|r| - j)
   {
     var found := -1;
@@ -1441,18 +1535,27 @@ method divisionColumns(l: seq<Col>, r: seq<Col>) returns (res: PairsCheck)
       invariant (i_2 <= |l|)
       invariant (-1 <= found)
       invariant (found < |l|)
+      invariant found == -1 <==> forall k :: 0 <= k < i_2 ==> !identEq(l[k].name, r[j].name)
+      invariant found >= 0 ==> identEq(l[found].name, r[j].name)
       decreases (|l| - i_2)
     {
-      var i_t29 := identEq(l[i_2].name, r[j].name);
-      if i_t29 {
+      var i_t32 := identEq(l[i_2].name, r[j].name);
+      if i_t32 {
         found := i_2;
       }
       i_2 := (i_2 + 1);
     }
+    OccBelowZero(l, r[j].name, |l|);
+    IndexOfFacts(l, r[j].name);
     if (found < 0) {
-      var i_t30 := columnList(l);
-      return PairsCheck.err((((("Division: the divisor's column '" + r[j].name) + "' is not a column of the dividend [") + i_t30) + "]"));
+      var i_t33 := columnList(l);
+      return PairsCheck.err((((("Division: the divisor's column '" + r[j].name) + "' is not a column of the dividend [") + i_t33) + "]"));
     }
+    var i_t34 := countNamed(l, r[j].name);
+    if (i_t34 != 1) {
+      return PairsCheck.err((("Division: the dividend has more than one column '" + r[j].name) + "'; rename them with \u03C1 before dividing"));
+    }
+    OccOnce(l, r[j].name, found, IndexOf(l, r[j].name));
     pairs := (pairs + [Pair(found, j)]);
     j := (j + 1);
   }
@@ -1462,23 +1565,27 @@ method divisionColumns(l: seq<Col>, r: seq<Col>) returns (res: PairsCheck)
     invariant (0 <= i)
     invariant (i <= |l|)
     invariant colsOk(keep, |l|)
+    invariant keep == QuotientBelow(l, r, i)
+    invariant DivisorOk(l, r)
     decreases (|l| - i)
   {
-    var i_t31 := countNamed(r, l[i].name);
-    if (i_t31 == 0) {
+    var i_t35 := countNamed(r, l[i].name);
+    if (i_t35 == 0) {
       keep := (keep + [i]);
     }
     i := (i + 1);
   }
   if (|keep| == 0) {
-    var i_t32 := columnList(l);
-    var i_t33 := columnList(r);
-    return PairsCheck.err((((("Division requires the dividend to have columns not present in the divisor. Left columns: [" + i_t32) + "], Right columns: [") + i_t33) + "]."));
+    var i_t36 := columnList(l);
+    var i_t37 := columnList(r);
+    return PairsCheck.err((((("Division requires the dividend to have columns not present in the divisor. Left columns: [" + i_t36) + "], Right columns: [") + i_t37) + "]."));
   }
   return PairsCheck.ok(pairs, keep);
 }
 
 method checkAggs(aggs: seq<AggregateExpr>, cols: seq<Col>) returns (res: AggsCheck)
+  ensures res.ok? <==> SpecAggs(aggs, cols).Some?
+  ensures res.ok? ==> res.aggs == SpecAggs(aggs, cols).value.0 && res.names == SpecAggs(aggs, cols).value.1
   ensures (match res { case ok(i_result_aggs, i_result_names) => ((forall k: nat :: ((k < |i_result_aggs|) ==> ((-1 <= i_result_aggs[k].arg) && (i_result_aggs[k].arg < |cols|)))) && (|i_result_aggs| == |i_result_names|)) case _ => true })
 {
   var out: seq<Agg> := [];
@@ -1489,14 +1596,17 @@ method checkAggs(aggs: seq<AggregateExpr>, cols: seq<Col>) returns (res: AggsChe
     invariant (i <= |aggs|)
     invariant (|out| == |names|)
     invariant forall k: nat :: ((k < |out|) ==> ((-1 <= out[k].arg) && (out[k].arg < |cols|)))
+    invariant forall k :: 0 <= k < i ==> SpecAgg(aggs[k], cols).Some?
+    invariant out == seq(i, k requires 0 <= k < i => SpecAgg(aggs[k], cols).value.0)
+    invariant names == seq(i, k requires 0 <= k < i => SpecAgg(aggs[k], cols).value.1)
     decreases (|aggs| - i)
   {
     var a := aggs[i];
     var arg := -1;
     var label_ := (a.func + "(*)");
     if (a.column.column != "*") {
-      var i_t34 := resolveRef(cols, a.column);
-      var r := i_t34;
+      var i_t38 := resolveRef(cols, a.column);
+      var r := i_t38;
       match r {
         case err(_) =>
           return AggsCheck.err(r.message);
@@ -1514,6 +1624,8 @@ method checkAggs(aggs: seq<AggregateExpr>, cols: seq<Col>) returns (res: AggsChe
 }
 
 method renameColumns(cols: seq<Col>, maps: seq<RenameMapping>) returns (res: RelCheck)
+  ensures res.ok? <==> SpecRenames(cols, maps).Some?
+  ensures res.ok? ==> res.cols == SpecRenames(cols, maps).value
   ensures (match res { case ok(i_result_e, i_result_cols) => (|i_result_cols| == |cols|) case _ => true })
 {
   var out := cols;
@@ -1522,51 +1634,57 @@ method renameColumns(cols: seq<Col>, maps: seq<RenameMapping>) returns (res: Rel
     invariant (0 <= i)
     invariant (i <= |maps|)
     invariant (|out| == |cols|)
+    invariant SpecRenames(cols, maps) == SpecRenames(out, maps[i..])
     decreases (|maps| - i)
   {
-    var i_t35 := resolveColumn(out, "", maps[i].from, false);
-    var r := i_t35;
+    assert maps[i..][0] == maps[i] && maps[i..][1..] == maps[i + 1..];
+    var i_t39 := resolveColumn(out, "", maps[i].from, false);
+    var r := i_t39;
     match r {
       case err(_) =>
-        var i_t36 := columnList(out);
-        return RelCheck.err((((("Rename (\u03C1): column '" + maps[i].from) + "' does not exist. Available columns: [") + i_t36) + "]."));
+        var i_t40 := columnList(out);
+        return RelCheck.err((((("Rename (\u03C1): column '" + maps[i].from) + "' does not exist. Available columns: [") + i_t40) + "]."));
       case ok(_) =>
         out := out[r.index := Col(maps[i].to, out[r.index].quals)];
         i := (i + 1);
     }
   }
+  assert maps[|maps|..] == [];
   return RelCheck.ok(RA.table(0), out);
 }
 
 method checkRel(node: RANode, db: Database, env: seq<Binding>) returns (res: RelCheck)
   requires envOk(env, db)
   ensures (match res { case ok(i_result_e, i_result_cols) => (valid(i_result_e, db) && (width(i_result_e, db) == |i_result_cols|)) case _ => true })
+  ensures res.ok? <==> SpecRel(node, db, env).Some?
+  ensures res.ok? ==> res.e == SpecRel(node, db, env).value.e && res.cols == SpecRel(node, db, env).value.cols
   decreases node, 1
 {
+  ColumnListsAreSpec();
   match node {
     case table(_) =>
-      var i_t37 := findBinding(env, node.name);
-      var b := i_t37;
+      var i_t41 := findBinding(env, node.name);
+      var b := i_t41;
       if (b >= 0) {
         assert env[b] in env;
         return RelCheck.ok(env[b].e, env[b].cols);
       }
-      var i_t38 := findTable(db.tables, node.name);
-      var t := i_t38;
+      var i_t42 := findTable(db.tables, node.name);
+      var t := i_t42;
       if (t < 0) {
         return RelCheck.err((("Table '" + node.name) + "' does not exist"));
       }
-      var i_t39 := namedCols(db.tables[t].columns, [db.tables[t].name]);
-      return RelCheck.ok(RA.table(t), i_t39);
+      var i_t43 := namedCols(db.tables[t].columns, [db.tables[t].name]);
+      return RelCheck.ok(RA.table(t), i_t43);
     case selection(_, _) =>
-      var i_t40 := checkRel(node.relation, db, env);
-      var r := i_t40;
+      var i_t44 := checkRel(node.relation, db, env);
+      var r := i_t44;
       match r {
         case err(_) =>
           return r;
         case ok(_, _) =>
-          var i_t41 := checkCond(node.condition, r.cols);
-          var c := i_t41;
+          var i_t45 := checkCond(node.condition, r.cols);
+          var c := i_t45;
           match c {
             case err(_) =>
               return RelCheck.err(c.message);
@@ -1575,25 +1693,25 @@ method checkRel(node: RANode, db: Database, env: seq<Binding>) returns (res: Rel
           }
       }
     case projection(_, _) =>
-      var i_t42 := checkRel(node.relation, db, env);
-      var r := i_t42;
+      var i_t46 := checkRel(node.relation, db, env);
+      var r := i_t46;
       match r {
         case err(_) =>
           return r;
         case ok(_, _) =>
-          var i_t43 := resolveAll(r.cols, node.columns_projection);
-          var ix := i_t43;
+          var i_t47 := resolveAll(r.cols, node.columns_projection);
+          var ix := i_t47;
           match ix {
             case err(_) =>
               return RelCheck.err(ix.message);
             case ok(_) =>
-              var i_t44 := pickCols(r.cols, ix.cols);
-              return RelCheck.ok(project(ix.cols, r.e), i_t44);
+              var i_t48 := pickCols(r.cols, ix.cols);
+              return RelCheck.ok(project(ix.cols, r.e), i_t48);
           }
       }
     case rename(_, _, _, _) =>
-      var i_t45 := checkRel(node.relation, db, env);
-      var r := i_t45;
+      var i_t49 := checkRel(node.relation, db, env);
+      var r := i_t49;
       match r {
         case err(_) =>
           return r;
@@ -1605,20 +1723,20 @@ method checkRel(node: RANode, db: Database, env: seq<Binding>) returns (res: Rel
               match names {
                 case Some(i_names_val) =>
                   if (|i_names_val| != |r.cols|) {
-                    var i_t46 := columnList(r.cols);
-                    return RelCheck.err((((((((((("Rename (\u03C1) " + i_rel_val) + "(") + SeqJoin(i_names_val, ", ")) + ") gives ") + ("" + NatToString(|i_names_val|))) + " column name(s), but the relation has ") + ("" + NatToString(|r.cols|))) + " column(s): [") + i_t46) + "]."));
+                    var i_t50 := columnList(r.cols);
+                    return RelCheck.err((((((((((("Rename (\u03C1) " + i_rel_val) + "(") + SeqJoin(i_names_val, ", ")) + ") gives ") + ("" + NatToString(|i_names_val|))) + " column name(s), but the relation has ") + ("" + NatToString(|r.cols|))) + " column(s): [") + i_t50) + "]."));
                   }
-                  var i_t47 := namedCols(i_names_val, [i_rel_val]);
-                  return RelCheck.ok(r.e, i_t47);
+                  var i_t51 := namedCols(i_names_val, [i_rel_val]);
+                  return RelCheck.ok(r.e, i_t51);
                 case None =>
-                  var i_t48 := withQuals(r.cols, [i_rel_val]);
-                  return RelCheck.ok(r.e, i_t48);
+                  var i_t52 := withQuals(r.cols, [i_rel_val]);
+                  return RelCheck.ok(r.e, i_t52);
               }
             case None =>
 
           }
-          var i_t49 := renameColumns(r.cols, node.mappings);
-          var m := i_t49;
+          var i_t53 := renameColumns(r.cols, node.mappings);
+          var m := i_t53;
           match m {
             case err(_) =>
               return m;
@@ -1628,39 +1746,39 @@ method checkRel(node: RANode, db: Database, env: seq<Binding>) returns (res: Rel
       }
     case _ =>
       if (node.distinct? || node.sort?) {
-        var i_t50 := checkRel(node.relation, db, env);
-        return i_t50;
+        var i_t54 := checkRel(node.relation, db, env);
+        return i_t54;
       }
       match node {
         case group(_, _, _) =>
-          var i_t51 := checkRel(node.relation, db, env);
-          var r := i_t51;
+          var i_t55 := checkRel(node.relation, db, env);
+          var r := i_t55;
           match r {
             case err(_) =>
               return r;
             case ok(_, _) =>
-              var i_t52 := resolveAll(r.cols, node.groupBy);
-              var ks := i_t52;
+              var i_t56 := resolveAll(r.cols, node.groupBy);
+              var ks := i_t56;
               match ks {
                 case err(_) =>
                   return RelCheck.err(ks.message);
                 case ok(_) =>
-                  var i_t53 := checkAggs(node.aggregates, r.cols);
-                  var ag := i_t53;
+                  var i_t57 := checkAggs(node.aggregates, r.cols);
+                  var ag := i_t57;
                   match ag {
                     case err(_) =>
                       return RelCheck.err(ag.message);
                     case ok(_, _) =>
-                      var i_t54 := pickCols(r.cols, ks.cols);
-                      var i_t55 := aggCols(ag.names);
+                      var i_t58 := pickCols(r.cols, ks.cols);
+                      var i_t59 := aggCols(ag.names);
                       assert forall a :: a in ag.aggs ==> -1 <= a.arg < width(r.e, db);
-                      return RelCheck.ok(RA.group(ks.cols, ag.aggs, r.e), (i_t54 + i_t55));
+                      return RelCheck.ok(RA.group(ks.cols, ag.aggs, r.e), (i_t58 + i_t59));
                   }
               }
           }
         case _ =>
-          var i_t56 := checkBinary(node, db, env);
-          return i_t56;
+          var i_t60 := checkBinary(node, db, env);
+          return i_t60;
       }
   }
 }
@@ -1668,18 +1786,21 @@ method checkRel(node: RANode, db: Database, env: seq<Binding>) returns (res: Rel
 method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: RelCheck)
   requires envOk(env, db)
   ensures (match res { case ok(i_result_e, i_result_cols) => (valid(i_result_e, db) && (width(i_result_e, db) == |i_result_cols|)) case _ => true })
+  ensures IsBinary(node) ==> (res.ok? <==> SpecBinary(node, db, env).Some?)
+  ensures IsBinary(node) && res.ok? ==> res.e == SpecBinary(node, db, env).value.e && res.cols == SpecBinary(node, db, env).value.cols
   decreases node, 0
 {
+  ColumnListsAreSpec();
   match node {
     case crossProduct(_, _) =>
-      var i_t57 := checkRel(node.left, db, env);
-      var l := i_t57;
+      var i_t61 := checkRel(node.left, db, env);
+      var l := i_t61;
       match l {
         case err(_) =>
           return l;
         case ok(_, _) =>
-          var i_t58 := checkRel(node.right, db, env);
-          var r := i_t58;
+          var i_t62 := checkRel(node.right, db, env);
+          var r := i_t62;
           match r {
             case err(_) =>
               return r;
@@ -1688,52 +1809,52 @@ method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: 
           }
       }
     case naturalJoin(_, _) =>
-      var i_t59 := checkRel(node.left, db, env);
-      var l := i_t59;
+      var i_t63 := checkRel(node.left, db, env);
+      var l := i_t63;
       match l {
         case err(_) =>
           return l;
         case ok(_, _) =>
-          var i_t60 := checkRel(node.right, db, env);
-          var r := i_t60;
+          var i_t64 := checkRel(node.right, db, env);
+          var r := i_t64;
           match r {
             case err(_) =>
               return r;
             case ok(_, _) =>
-              var i_t61 := commonColumns(l.cols, r.cols);
-              var p := i_t61;
+              var i_t65 := commonColumns(l.cols, r.cols);
+              var p := i_t65;
               match p {
                 case err(_) =>
                   return RelCheck.err(p.message);
                 case ok(_, _) =>
                   if (|p.pairs| == 0) {
-                    var i_t62 := columnList(l.cols);
-                    var i_t63 := columnList(r.cols);
-                    return RelCheck.err((((("Natural join has no common columns between the two relations. Left columns: [" + i_t62) + "], Right columns: [") + i_t63) + "]. Use a cross product (\u00D7) if a cartesian product is intended, or a theta join (\u22C8[condition]) to specify the join condition."));
+                    var i_t66 := columnList(l.cols);
+                    var i_t67 := columnList(r.cols);
+                    return RelCheck.err((((("Natural join has no common columns between the two relations. Left columns: [" + i_t66) + "], Right columns: [") + i_t67) + "]. Use a cross product (\u00D7) if a cartesian product is intended, or a theta join (\u22C8[condition]) to specify the join condition."));
                   }
-                  var i_t64 := joinQuals(l.cols, r.cols, p.pairs);
-                  var i_t65 := pickCols(r.cols, p.keep);
-                  return RelCheck.ok(RA.join(p.pairs, p.keep, l.e, r.e), (i_t64 + i_t65));
+                  var i_t68 := joinQuals(l.cols, r.cols);
+                  var i_t69 := pickCols(r.cols, p.keep);
+                  return RelCheck.ok(RA.join(p.pairs, p.keep, l.e, r.e), (i_t68 + i_t69));
               }
           }
       }
     case _ =>
       if (((node.thetaJoin? || node.leftJoin?) || node.rightJoin?) || node.fullJoin?) {
-        var i_t66 := checkRel(node.left, db, env);
-        var l := i_t66;
+        var i_t70 := checkRel(node.left, db, env);
+        var l := i_t70;
         match l {
           case err(_) =>
             return l;
           case ok(_, _) =>
-            var i_t67 := checkRel(node.right, db, env);
-            var r := i_t67;
+            var i_t71 := checkRel(node.right, db, env);
+            var r := i_t71;
             match r {
               case err(_) =>
                 return r;
               case ok(_, _) =>
                 var cols := (l.cols + r.cols);
-                var i_t68 := checkCond(node.condition, cols);
-                var c := i_t68;
+                var i_t72 := checkCond(node.condition, cols);
+                var c := i_t72;
                 match c {
                   case err(_) =>
                     return RelCheck.err(c.message);
@@ -1750,21 +1871,21 @@ method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: 
         }
       }
       if ((node.union? || node.intersect?) || node.difference?) {
-        var i_t69 := checkRel(node.left, db, env);
-        var l := i_t69;
+        var i_t73 := checkRel(node.left, db, env);
+        var l := i_t73;
         match l {
           case err(_) =>
             return l;
           case ok(_, _) =>
-            var i_t70 := checkRel(node.right, db, env);
-            var r := i_t70;
+            var i_t74 := checkRel(node.right, db, env);
+            var r := i_t74;
             match r {
               case err(_) =>
                 return r;
               case ok(_, _) =>
                 var what := (if node.union? then "Union (\u222A)" else (if node.intersect? then "Intersect (\u2229)" else "Difference (\u2212)"));
-                var i_t71 := alignColumns(l.cols, r.cols, what);
-                var perm := i_t71;
+                var i_t75 := alignColumns(l.cols, r.cols, what);
+                var perm := i_t75;
                 match perm {
                   case err(_) =>
                     return RelCheck.err(perm.message);
@@ -1776,22 +1897,22 @@ method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: 
         }
       }
       if ((node.leftSemiJoin? || node.antiJoin?) || node.rightSemiJoin?) {
-        var i_t72 := checkRel(node.left, db, env);
-        var l := i_t72;
+        var i_t76 := checkRel(node.left, db, env);
+        var l := i_t76;
         match l {
           case err(_) =>
             return l;
           case ok(_, _) =>
-            var i_t73 := checkRel(node.right, db, env);
-            var r := i_t73;
+            var i_t77 := checkRel(node.right, db, env);
+            var r := i_t77;
             match r {
               case err(_) =>
                 return r;
               case ok(_, _) =>
                 match node {
                   case rightSemiJoin(_, _) =>
-                    var i_t74 := commonColumns(r.cols, l.cols);
-                    var p_2 := i_t74;
+                    var i_t78 := commonColumns(r.cols, l.cols);
+                    var p_2 := i_t78;
                     match p_2 {
                       case err(_) =>
                         return RelCheck.err(p_2.message);
@@ -1799,8 +1920,8 @@ method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: 
                         return RelCheck.ok(semi(false, p_2.pairs, r.e, l.e), r.cols);
                     }
                   case _ =>
-                    var i_t75 := commonColumns(l.cols, r.cols);
-                    var p := i_t75;
+                    var i_t79 := commonColumns(l.cols, r.cols);
+                    var p := i_t79;
                     match p {
                       case err(_) =>
                         return RelCheck.err(p.message);
@@ -1813,26 +1934,26 @@ method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: 
       }
       match node {
         case division(_, _) =>
-          var i_t76 := checkRel(node.left, db, env);
-          var l := i_t76;
+          var i_t80 := checkRel(node.left, db, env);
+          var l := i_t80;
           match l {
             case err(_) =>
               return l;
             case ok(_, _) =>
-              var i_t77 := checkRel(node.right, db, env);
-              var r := i_t77;
+              var i_t81 := checkRel(node.right, db, env);
+              var r := i_t81;
               match r {
                 case err(_) =>
                   return r;
                 case ok(_, _) =>
-                  var i_t78 := divisionColumns(l.cols, r.cols);
-                  var d := i_t78;
+                  var i_t82 := divisionColumns(l.cols, r.cols);
+                  var d := i_t82;
                   match d {
                     case err(_) =>
                       return RelCheck.err(d.message);
                     case ok(_, _) =>
-                      var i_t79 := pickCols(l.cols, d.keep);
-                      return RelCheck.ok(divide(d.keep, d.pairs, l.e, r.e), i_t79);
+                      var i_t83 := pickCols(l.cols, d.keep);
+                      return RelCheck.ok(divide(d.keep, d.pairs, l.e, r.e), i_t83);
                   }
               }
           }
@@ -1843,6 +1964,8 @@ method checkBinary(node: RANode, db: Database, env: seq<Binding>) returns (res: 
 }
 
 method orderKeys(cols: seq<Col>, sorts: seq<SortColumn>) returns (res: OrderCheck)
+  ensures res.ok? <==> SpecOrder(cols, sorts).Some?
+  ensures res.ok? ==> res.order == SpecOrder(cols, sorts).value
   ensures (match res { case ok(i_result_order) => forall k: nat :: ((k < |i_result_order|) ==> ((0 <= i_result_order[k].index) && (i_result_order[k].index < |cols|))) case _ => true })
 {
   var out: seq<OrderKey> := [];
@@ -1851,10 +1974,12 @@ method orderKeys(cols: seq<Col>, sorts: seq<SortColumn>) returns (res: OrderChec
     invariant (0 <= i)
     invariant (i <= |sorts|)
     invariant forall k: nat :: ((k < |out|) ==> ((0 <= out[k].index) && (out[k].index < |cols|)))
+    invariant forall k :: 0 <= k < i ==> SpecResolve(cols, sorts[k].column).Some?
+    invariant out == seq(i, k requires 0 <= k < i => OrderKey(SpecResolve(cols, sorts[k].column).value, sorts[k].desc))
     decreases (|sorts| - i)
   {
-    var i_t80 := resolveRef(cols, sorts[i].column);
-    var r := i_t80;
+    var i_t84 := resolveRef(cols, sorts[i].column);
+    var r := i_t84;
     match r {
       case err(_) =>
         return OrderCheck.err(r.message);
@@ -1868,30 +1993,37 @@ method orderKeys(cols: seq<Col>, sorts: seq<SortColumn>) returns (res: OrderChec
 
 method compileProgram(program: Program, db: Database) returns (res': Compiled)
   ensures (match res' { case ok(i_result_e, i_result_names, i_result_order) => (valid(i_result_e, db) && (width(i_result_e, db) == |i_result_names|)) case _ => true })
+  ensures (res'.ok? == specAccepts(program, db))
+  ensures (match res' { case ok(i_result_e, i_result_names, i_result_order) => (res' == specMeaning(program, db)) case _ => true })
 {
+  ColumnListsAreSpec();
   var env: seq<Binding> := [];
   var i := 0;
   while (i < |program.assignments|)
     invariant (0 <= i)
     invariant (i <= |program.assignments|)
     invariant envOk(env, db)
+    invariant SpecEnv(program.assignments[..i], db) == Some(env)
     decreases (|program.assignments| - i)
   {
     var a := program.assignments[i];
-    var i_t81 := checkRel(a.expr, db, env);
-    var r_2 := i_t81;
+    SpecEnvStep(program.assignments, db, i);
+    var i_t85 := checkRel(a.expr, db, env);
+    var r_2 := i_t85;
     match r_2 {
       case err(_) =>
+        SpecEnvPrefixNone(program.assignments, db, i + 1);
         return Compiled.err(r_2.message);
       case ok(_, _) =>
         var names := a.columns;
-        var i_t82 := withQuals(r_2.cols, [a.name]);
-        var cols := i_t82;
+        var i_t86 := withQuals(r_2.cols, [a.name]);
+        var cols := i_t86;
         match names {
           case Some(i_names_val) =>
             if (|i_names_val| != |r_2.cols|) {
-              var i_t83 := columnList(r_2.cols);
-              return Compiled.err((((((((((a.name + "(") + SeqJoin(i_names_val, ", ")) + ") \u2190 \u2026 gives ") + ("" + NatToString(|i_names_val|))) + " column name(s), but the relation has ") + ("" + NatToString(|r_2.cols|))) + " column(s): [") + i_t83) + "]."));
+              var i_t87 := columnList(r_2.cols);
+              SpecEnvPrefixNone(program.assignments, db, i + 1);
+              return Compiled.err((((((((((a.name + "(") + SeqJoin(i_names_val, ", ")) + ") \u2190 \u2026 gives ") + ("" + NatToString(|i_names_val|))) + " column name(s), but the relation has ") + ("" + NatToString(|r_2.cols|))) + " column(s): [") + i_t87) + "]."));
             }
             cols := namedCols(i_names_val, [a.name]);
           case None =>
@@ -1901,6 +2033,7 @@ method compileProgram(program: Program, db: Database) returns (res': Compiled)
         i := (i + 1);
     }
   }
+  assert program.assignments[..|program.assignments|] == program.assignments;
   var res := program.result;
   var order: seq<OrderKey> := [];
   var r := RelCheck.err("");
@@ -1911,8 +2044,8 @@ method compileProgram(program: Program, db: Database) returns (res': Compiled)
         case err(_) =>
           return Compiled.err(r.message);
         case ok(_, _) =>
-          var i_t84 := orderKeys(r.cols, res.columns_sort);
-          var o := i_t84;
+          var i_t88 := orderKeys(r.cols, res.columns_sort);
+          var o := i_t88;
           match o {
             case err(_) =>
               return Compiled.err(o.message);

@@ -1042,28 +1042,39 @@ export function commonColumns(l: Col[], r: Col[]): PairsCheck {
   return { tag: "ok", pairs: pairs, keep: keep };
 }
 
+/** The first column called name, or -1 */
+function firstNamed(cols: Col[], name: string): number {
+  //@ ensures -1 <= \result && \result < cols.length
+  let i = 0;
+  while (i < cols.length) {
+    //@ invariant 0 <= i && i <= cols.length
+    //@ decreases cols.length - i
+    if (identEq(cols[i].name, name)) return i;
+    i = i + 1;
+  }
+  return -1;
+}
+
 /**
  * The left columns of a natural join, where each shared column also takes the
  * qualifiers of its right partner: in Person ⋈ Teacher the shared id is both
  * Person.id and Teacher.id.
  */
-function joinQuals(l: Col[], r: Col[], pairs: Pair[]): Col[] {
+function joinQuals(l: Col[], r: Col[]): Col[] {
   //@ ensures \result.length === l.length
-  const out = [...l];
-  let k = 0;
-  while (k < pairs.length) {
-    //@ invariant 0 <= k && k <= pairs.length && out.length === l.length
-    //@ decreases pairs.length - k
-    const p = pairs[k];
-    if (0 <= p.left && p.left < out.length && 0 <= p.right && p.right < r.length) {
-      out[p.left] = { name: out[p.left].name, quals: [...out[p.left].quals, ...r[p.right].quals] };
-    }
-    k = k + 1;
+  const out: Col[] = [];
+  let i = 0;
+  while (i < l.length) {
+    //@ invariant 0 <= i && i <= l.length && out.length === i
+    //@ decreases l.length - i
+    const j = firstNamed(r, l[i].name);
+    out.push(j >= 0 ? { name: l[i].name, quals: [...l[i].quals, ...r[j].quals] } : l[i]);
+    i = i + 1;
   }
   return out;
 }
 
-/** The right operand's column order for ∪ ∩ −: by name if the names match, else by position */
+/** The right operand's column order for ∪ ∩ −: by name if the left names are distinct and each is on the right once, else by position */
 export function alignColumns(l: Col[], r: Col[], what: string): ColsCheck {
   //@ ensures \result.tag === "ok" ==> \result.cols.length === l.length && colsOk(\result.cols, r.length)
   if (l.length !== r.length) {
@@ -1089,7 +1100,7 @@ export function alignColumns(l: Col[], r: Col[], what: string): ColsCheck {
       }
       j = j + 1;
     }
-    if (count !== 1 || found < 0) byName = false;
+    if (count !== 1 || found < 0 || countNamed(l, l[i].name) !== 1) byName = false;
     perm.push(found >= 0 ? found : i);
     i = i + 1;
   }
@@ -1097,7 +1108,7 @@ export function alignColumns(l: Col[], r: Col[], what: string): ColsCheck {
   return { tag: "ok", cols: range(l.length) };
 }
 
-/** ÷: every divisor column must be a dividend column; the quotient keeps the rest */
+/** ÷: every divisor column must be a dividend column, of a name the dividend has once; the quotient keeps the rest */
 export function divisionColumns(l: Col[], r: Col[]): PairsCheck {
   //@ ensures \result.tag === "ok" ==> pairsOk(\result.pairs, l.length, r.length) && colsOk(\result.keep, l.length)
   const pairs: Pair[] = [];
@@ -1114,6 +1125,9 @@ export function divisionColumns(l: Col[], r: Col[]): PairsCheck {
       i = i + 1;
     }
     if (found < 0) return { tag: "err", message: "Division: the divisor's column '" + r[j].name + "' is not a column of the dividend [" + columnList(l) + "]" };
+    if (countNamed(l, r[j].name) !== 1) {
+      return { tag: "err", message: "Division: the dividend has more than one column '" + r[j].name + "'; rename them with ρ before dividing" };
+    }
     pairs.push({ left: found, right: j });
     j = j + 1;
   }
@@ -1265,7 +1279,7 @@ export function checkBinary(node: RANode, db: Database, env: Binding[]): RelChec
       return { tag: "err", message: "Natural join has no common columns between the two relations. Left columns: [" + columnList(l.cols) +
         "], Right columns: [" + columnList(r.cols) + "]. Use a cross product (×) if a cartesian product is intended, or a theta join (⋈[condition]) to specify the join condition." };
     }
-    return { tag: "ok", e: { tag: "join", pairs: p.pairs, keep: p.keep, left: l.e, right: r.e }, cols: [...joinQuals(l.cols, r.cols, p.pairs), ...pickCols(r.cols, p.keep)] };
+    return { tag: "ok", e: { tag: "join", pairs: p.pairs, keep: p.keep, left: l.e, right: r.e }, cols: [...joinQuals(l.cols, r.cols), ...pickCols(r.cols, p.keep)] };
   }
   if (node.type === "thetaJoin" || node.type === "leftJoin" || node.type === "rightJoin" || node.type === "fullJoin") {
     const l = checkRel(node.left, db, env);
@@ -1335,6 +1349,8 @@ function orderKeys(cols: Col[], sorts: SortColumn[]): OrderCheck {
 /** A whole program: assignments (inlined), the result, and its order (a top-level τ) */
 export function compileProgram(program: Program, db: Database): Compiled {
   //@ ensures \result.tag === "ok" ==> valid(\result.e, db) && width(\result.e, db) === \result.names.length
+  //@ ensures (\result.tag === "ok") === specAccepts(program, db)
+  //@ ensures \result.tag === "ok" ==> \result === specMeaning(program, db)
   const env: Binding[] = [];
   let i = 0;
   while (i < program.assignments.length) {
