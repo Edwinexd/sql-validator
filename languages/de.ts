@@ -483,7 +483,7 @@ const de: LanguageDefinition = {
     raNoteComparison: "Vergleichsoperatoren: = <> < > <= >= (auch ≠ ≤ ≥)",
     raIntro: "Schreibe relationale Algebra wie in der Vorlesung: der Index (Bedingung, Spalten, neuer Name) steht direkt nach dem Operator, z. B. σ city = 'York' (Person). Die Vorschau unter dem Editor zeigt ihn als echten tiefgestellten Index.",
     raNotePaste: "Aus Word oder den Vorlesungsfolien (PowerPoint/PDF) eingefügter Text funktioniert auch: ⨝, Π, Σ, ∖, ⟵, ƒ, Zeichen der Symbol-Schrift und typografische Anführungszeichen werden erkannt.",
-    raNoteHandIn: "Klammern sind nur eine Tipphilfe: Vorschau und PNG-Export stellen sie als tiefgestellte Indizes dar. Gib die gerenderte Vorschau oder das PNG ab, nicht den rohen Editortext.",
+    raNoteRender: "Klammern sind nur eine Tipphilfe: Vorschau und PNG-Export zeigen sie als tiefgestellte Indizes, wie in der Vorlesung.",
     raNoteComment: "— Kommentar bis zum Zeilenende",
     raNoteSets: "Ein Ergebnis enthält nie dieselbe Zeile zweimal, auch wenn eine Tabelle das tut: Relationen sind Mengen.",
     raNoteQualify: "Nach einem natürlichen Join gibt es jede gemeinsame Spalte einmal: schreibe id oder Person.id. Nach × und Joins mit Bedingung (⋈ Bedingung, ⟕ ⟖ ⟗) bleiben beide erhalten, Person.id und Student.id, daher muss eine gemeinsame Spalte mit dem Namen ihrer Relation geschrieben werden.",

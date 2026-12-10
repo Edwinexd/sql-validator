@@ -483,7 +483,7 @@ const sv: LanguageDefinition = {
     raNoteComparison: "Jämförelseoperatorer: = <> < > <= >= (även ≠ ≤ ≥)",
     raIntro: "Skriv relationsalgebra som på föreläsningarna: indexet (villkor, kolumner, nytt namn) står direkt efter operatorn, t.ex. σ ort = 'Solna' (Person). Förhandsvisningen under editorn visar det med riktiga nedsänkta index.",
     raNotePaste: "Text inklistrad från Word eller föreläsningsbilderna (PowerPoint/PDF) fungerar också: ⨝, Π, Σ, ∖, ⟵, ƒ, Symbol-teckensnittets tecken och typografiska citattecken förstås.",
-    raNoteHandIn: "Hakparenteser är bara ett skrivstöd: förhandsvisningen och PNG-exporten visar dem som nedsänkta index. Lämna in den renderade förhandsvisningen eller PNG-filen, inte den råa editortexten.",
+    raNoteRender: "Hakparenteser är bara ett skrivstöd: förhandsvisningen och PNG-exporten visar dem som nedsänkta index, som i föreläsningarna.",
     raNoteComment: "— kommentar till radens slut",
     raNoteSets: "Ett resultat innehåller aldrig samma rad två gånger, även om en tabell gör det: relationer är mängder.",
     raNoteQualify: "Efter en naturlig join finns varje gemensam kolumn en gång: skriv id eller Person.id. Efter × och joins med villkor (⋈ villkor, ⟕ ⟖ ⟗) finns båda kvar, Person.id och Student.id, så en gemensam kolumn måste skrivas med relationens namn.",

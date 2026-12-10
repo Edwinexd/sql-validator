@@ -483,7 +483,7 @@ const en: LanguageDefinition = {
     raNoteComparison: "Comparison operators: = <> < > <= >= (also ≠ ≤ ≥)",
     raIntro: "Write relational algebra as in the lectures: the subscript (condition, columns, new name) comes right after the operator, e.g. σ city = 'York' (Person). The preview below the editor shows it with real subscripts.",
     raNotePaste: "Text pasted from Word or the lecture slides (PowerPoint/PDF) works too: ⨝, Π, Σ, ∖, ⟵, ƒ, Symbol-font characters and curly quotes are understood.",
-    raNoteHandIn: "Brackets are only a typing aid: the preview and the PNG export render them as subscripts. Hand in the rendered preview or the PNG, not the raw editor text.",
+    raNoteRender: "Brackets are only a typing aid: the preview and the PNG export show them as subscripts, as in the lectures.",
     raNoteComment: "— comment to the end of the line",
     raNoteSets: "A result never contains the same row twice, even when a table does: relations are sets.",
     raNoteQualify: "After a natural join each shared column is there once: write id or Person.id. After × and joins with a condition (⋈ condition, ⟕ ⟖ ⟗) both are kept, Person.id and Student.id, so a shared column must be written with its relation's name.",
