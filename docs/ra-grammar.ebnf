@@ -52,6 +52,20 @@
                   the "(" of a function call such as YEAR(d). Anywhere else it
                   is an ordinary opening parenthesis (see lparen).
 
+   A CALL_LPAREN may also start the operand after a subscript written without
+   brackets, when the subscript cannot read it as its own: σ a = b(R) is
+   σ a = b (R), ρ S(R) is ρ S (R) and γ city(R) is γ city (R). "Followed by an
+   operand" below means followed by a token that can start one: an identifier
+   that does not begin an assignment, "(", or σ π ρ γ τ δ.
+
+   COND_LPAREN    a CALL_LPAREN where the identifier before it and the
+                  parenthesis do not begin a function call (a value) followed
+                  by a comparator, "and", "or" or an operand.
+   LIST_LPAREN    a CALL_LPAREN that does not begin a parenthesised list of
+                  identifiers followed by an operand.
+   AGG_LPAREN     a CALL_LPAREN where the identifier before it does not begin
+                  aggregates followed by an operand.
+
    An identifier followed by "←", or by a parenthesised list of identifiers
    and then "←", always begins a new assignment rather than an operand. *)
 
@@ -59,6 +73,9 @@ IDENT       = ? identifier token ? ;
 NUMBER      = ? number token ? ;
 STRING      = ? string token ? ;
 CALL_LPAREN = ? "(" directly after an identifier ? ;
+COND_LPAREN = ? CALL_LPAREN that no function call can use ? ;
+LIST_LPAREN = ? CALL_LPAREN that no list of names can use ? ;
+AGG_LPAREN  = ? CALL_LPAREN that no aggregates can use ? ;
 
 (* ── Programs ─────────────────────────────────────────────────────────── *)
 
@@ -91,25 +108,29 @@ join_next         = unary_next , { join_tail } ;
    may be written in brackets or plainly (lecture notation):
    R ⋈ R.a = S.a S. *)
 join_tail = ( "×" | "*" | "÷" | "⋉" | "⋊" | "▷" | "⋈" ) , unary
-          | ( "⋈" | "⟕" | "⟖" | "⟗" ) , subscript_condition , operand ;
+          | ( "⋈" | "⟕" | "⟖" | "⟗" ) , subscript_condition , cond_operand ;
 
 (* Every subscript can be written in brackets, σ[a = 1](R), or plainly,
    σ a = 1 (R): the subscript ends where the operand starts. After a
    condition, a renaming or a grouping, a "(" written directly after a name
-   belongs to the subscript (a call, ρ S(a), γ COUNT(x)): the operand is an
-   "operand", whose parenthesis is never a CALL_LPAREN. *)
-unary = "γ" , ( "[" , grouping , "]" | grouping ) , operand
+   belongs to the subscript (a call, ρ S(a), γ COUNT(x)) when the subscript can
+   read it; otherwise it starts the operand (COND_LPAREN, LIST_LPAREN,
+   AGG_LPAREN). *)
+unary = "γ" , ( "[" , grouping , "]" | grouping ) , group_operand
       | lparen , expression , ")"
       | unary_next ;
-operand = "γ" , ( "[" , grouping , "]" | grouping ) , operand
+operand = "γ" , ( "[" , grouping , "]" | grouping ) , group_operand
         | "(" , expression , ")"
         | unary_next ;
-unary_next = "σ" , subscript_condition , operand
+cond_operand   = operand | COND_LPAREN , expression , ")" ;
+rename_operand = operand | LIST_LPAREN , expression , ")" ;
+group_operand  = operand | AGG_LPAREN , expression , ")" ;
+unary_next = "σ" , subscript_condition , cond_operand
            | "π" , ( "[" , columns , "]" | columns ) , unary
-           | "ρ" , ( "[" , renaming , "]" | renaming ) , operand
+           | "ρ" , ( "[" , renaming , "]" | renaming ) , rename_operand
            | "τ" , ( "[" , sorting , "]" | sorting ) , unary
            | "δ" , unary
-           | columns , "γ" , ( "[" , aggregates , "]" | aggregates ) , operand
+           | columns , "γ" , ( "[" , aggregates , "]" | aggregates ) , group_operand
            | IDENT ;
 
 subscript_condition = "[" , condition , "]" | condition ;

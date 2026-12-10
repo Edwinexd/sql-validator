@@ -194,6 +194,37 @@ lemma ComparatorIs(t: seq<Token>, k: int, op: string)
 ghost predicate FolConj(t: seq<Token>, j: int) { NotValueCont(t, j) && !K(t, j, TokKind.AND) }
 ghost predicate FolCond(t: seq<Token>, j: int) { FolConj(t, j) && !K(t, j, TokKind.OR) }
 
+/** At the top level of a subscript written without brackets, what follows its condition: the operand */
+ghost predicate TopFol(t: seq<Token>, j: int) { StartsOp(t, j) || (CallParen(t, j) && !CallViable(t, j - 1)) }
+
+/**
+ * What may follow a value, negation, conjunction and condition: inside brackets
+ * and parentheses (top false), or at the top level of a subscript without brackets.
+ */
+ghost predicate FolValB(t: seq<Token>, j: int, top: bool)
+{
+  if top then CmpAt(t, j) || K(t, j, TokKind.AND) || K(t, j, TokKind.OR) || TopFol(t, j) else NotValueCont(t, j)
+}
+ghost predicate FolNegB(t: seq<Token>, j: int, top: bool)
+{
+  if top then K(t, j, TokKind.AND) || K(t, j, TokKind.OR) || TopFol(t, j) else NotValueCont(t, j)
+}
+ghost predicate FolConjB(t: seq<Token>, j: int, top: bool) { if top then K(t, j, TokKind.OR) || TopFol(t, j) else FolConj(t, j) }
+ghost predicate FolCondB(t: seq<Token>, j: int, top: bool) { if top then TopFol(t, j) else FolCond(t, j) }
+
+/** How the follow sets nest */
+lemma FolBFacts(t: seq<Token>, j: int, top: bool)
+  ensures FolCondB(t, j, top) ==> FolConjB(t, j, top) && !K(t, j, TokKind.OR)
+  ensures FolConjB(t, j, top) ==> FolNegB(t, j, top) && !K(t, j, TokKind.AND)
+  ensures FolNegB(t, j, top) ==> FolValB(t, j, top)
+  ensures K(t, j, TokKind.OR) ==> FolConjB(t, j, top)
+  ensures K(t, j, TokKind.AND) ==> FolNegB(t, j, top)
+  ensures CmpAt(t, j) ==> FolValB(t, j, top)
+  ensures FolValB(t, j, top) ==> !K(t, j, TokKind.DOT)
+  ensures K(t, j, TokKind.RPAREN) ==> FolCond(t, j)
+{
+}
+
 ghost function AndTail(t: seq<Token>): (int, int, ConditionNode, ConditionNode) -> bool
 {
   (p: int, e: int, acc: ConditionNode, acc': ConditionNode) =>
@@ -299,13 +330,6 @@ ghost predicate FolU(t: seq<Token>, j: int)
      TokKind.IDENTIFIER, TokKind.SIGMA, TokKind.PI, TokKind.RHO, TokKind.TAU, TokKind.DELTA})
 }
 
-/** A token that can begin the operand after a subscript (startsOperand) */
-ghost predicate StartsOp(t: seq<Token>, p: int)
-{
-  (K(t, p, TokKind.IDENTIFIER) && !AssignStart(t, p)) || (K(t, p, TokKind.LPAREN) && !CallParen(t, p)) ||
-  K(t, p, TokKind.SIGMA) || K(t, p, TokKind.PI) || K(t, p, TokKind.RHO) || K(t, p, TokKind.GAMMA) ||
-  K(t, p, TokKind.TAU) || K(t, p, TokKind.DELTA)
-}
 
 lemma CallParenIs(t: seq<Token>, p: int)
   requires 0 <= p
@@ -346,6 +370,15 @@ lemma ColumnsSecond(t: seq<Token>, i: int, j: int, cs: seq<ColumnRef>)
   }
 }
 
+/** A unary expression starts where an operand can */
+lemma UnaryStartsAny(t: seq<Token>, k: int, m: int, u: RANode)
+  requires GUnary(t, k, m, u)
+  ensures StartsOpAny(t, k)
+  ensures !CallParen(t, k) ==> StartsOp(t, k)
+{
+  if !CallParen(t, k) { UnaryStartsOp(t, k, m, u); }
+}
+
 /** A unary expression starts where startsOperand says an operand can */
 lemma UnaryStartsOp(t: seq<Token>, k: int, m: int, u: RANode)
   requires GUnary(t, k, m, u) && !CallParen(t, k)
@@ -353,7 +386,7 @@ lemma UnaryStartsOp(t: seq<Token>, k: int, m: int, u: RANode)
 {
   if K(t, k, TokKind.IDENTIFIER) && u.group? {
     var kk, mm :| k < kk && kk + 1 < mm < m && GColumns(t, k, kk, u.groupBy) && K(t, kk, TokKind.GAMMA) &&
-      GSubAggregates(t, kk + 1, mm, u.aggregates) && GUnary(t, mm, m, u.relation) && !CallParen(t, mm);
+      GSubAggregates(t, kk + 1, mm, u.aggregates) && GUnary(t, mm, m, u.relation) && GroupParenOK(t, mm);
     ColumnsSecond(t, k, kk, u.groupBy);
     assert K(t, k + 1, TokKind.GAMMA) || K(t, k + 1, TokKind.DOT) || K(t, k + 1, TokKind.COMMA);
     if AssignStart(t, k) && !K(t, k + 1, TokKind.ASSIGN) {
@@ -373,7 +406,7 @@ lemma UnaryStartsOp(t: seq<Token>, k: int, m: int, u: RANode)
   } else if u.group? {
     if !K(t, k, TokKind.GAMMA) {
       var kk, mm :| k < kk && kk + 1 < mm < m && GColumns(t, k, kk, u.groupBy) && K(t, kk, TokKind.GAMMA) &&
-        GSubAggregates(t, kk + 1, mm, u.aggregates) && GUnary(t, mm, m, u.relation) && !CallParen(t, mm);
+        GSubAggregates(t, kk + 1, mm, u.aggregates) && GUnary(t, mm, m, u.relation) && GroupParenOK(t, mm);
       ColumnsFirst(t, k, kk, u.groupBy);
     }
   } else if u.sort? {
@@ -395,26 +428,26 @@ lemma StartsOpFolCond(t: seq<Token>, k: int)
 ghost predicate SubCondThenOperand(t: seq<Token>, pos: int, k: int, x: ConditionNode)
 {
   (Bracketed(t, pos, k) && GCond(t, pos + 1, k - 1, x)) ||
-  (!K(t, pos, TokKind.LBRACKET) && GCond(t, pos, k, x) && StartsOp(t, k) && !CallParen(t, k))
+  (!K(t, pos, TokKind.LBRACKET) && GCond(t, pos, k, x) && TopFol(t, k))
 }
 
 /** An operand starts at j (after a subscript), followed by what may follow it */
 ghost predicate OperandAt(t: seq<Token>, j: int)
 {
-  exists m, u :: GUnary(t, j, m, u) && !CallParen(t, j) && FolU(t, m)
+  exists m, u :: GUnary(t, j, m, u) && FolU(t, m)
 }
 
 lemma OperandAtStarts(t: seq<Token>, j: int)
   requires OperandAt(t, j)
-  ensures StartsOp(t, j) && !CallParen(t, j)
+  ensures StartsOpAny(t, j) && (!CallParen(t, j) ==> StartsOp(t, j))
   ensures K(t, j, TokKind.IDENTIFIER) ==> !K(t, j + 1, TokKind.LPAREN)
 {
-  var m, u :| GUnary(t, j, m, u) && !CallParen(t, j) && FolU(t, m);
-  UnaryStartsOp(t, j, m, u);
+  var m, u :| GUnary(t, j, m, u) && FolU(t, m);
+  UnaryStartsAny(t, j, m, u);
   if K(t, j, TokKind.IDENTIFIER) {
     if u.group? && !K(t, j, TokKind.GAMMA) {
       var kk, mm :| j < kk && kk + 1 < mm < m && GColumns(t, j, kk, u.groupBy) && K(t, kk, TokKind.GAMMA) &&
-        GSubAggregates(t, kk + 1, mm, u.aggregates) && GUnary(t, mm, m, u.relation) && !CallParen(t, mm);
+        GSubAggregates(t, kk + 1, mm, u.aggregates) && GUnary(t, mm, m, u.relation) && GroupParenOK(t, mm);
       ColumnsSecond(t, j, kk, u.groupBy);
     } else if u.table? {
       assert m == j + 1 && FolU(t, j + 1);
@@ -462,7 +495,7 @@ lemma MappingsShape(t: seq<Token>, i: int, j: int, ms: seq<RenameMapping>)
 ghost predicate RelRenameThenOperand(t: seq<Token>, pos: int, j: int, n: string, cols: Option<seq<string>>)
 {
   (Bracketed(t, pos, j) && GRenaming(t, pos + 1, j - 1, [], Some(n), cols)) ||
-  (!K(t, pos, TokKind.LBRACKET) && GRenaming(t, pos, j, [], Some(n), cols) && StartsOp(t, j) && !CallParen(t, j))
+  (!K(t, pos, TokKind.LBRACKET) && GRenaming(t, pos, j, [], Some(n), cols) && (StartsOp(t, j) || (CallParen(t, j) && !ListViable(t, j))))
 }
 
 /** ρ's column mappings (or in brackets) */
@@ -643,28 +676,47 @@ lemma AggregateFacts(t: seq<Token>, p: int, e: int, a: AggregateExpr, end: int)
 
 // ─── γ: grouping ────────────────────────────────────────────────────────────
 
-/** What may follow γ's subscript: "]" (in brackets) or the operand */
-ghost predicate GroupFollow(t: seq<Token>, j: int) { K(t, j, TokKind.RBRACKET) || OperandAt(t, j) }
-
-lemma GroupFollowFacts(t: seq<Token>, j: int)
-  requires GroupFollow(t, j)
-  ensures !K(t, j, TokKind.COMMA) && !K(t, j, TokKind.AS) && !K(t, j, TokKind.SEMICOLON) && !K(t, j, TokKind.DOT)
-  ensures !CallParen(t, j) && !(K(t, j, TokKind.IDENTIFIER) && CallParen(t, j + 1))
+/** What may follow γ's subscript: "]" in brackets, or (top) the operand */
+ghost predicate GroupFollow(t: seq<Token>, j: int, top: bool)
 {
-  if OperandAt(t, j) { OperandAtStarts(t, j); }
+  if top then OperandAt(t, j) && GroupParenOK(t, j) else K(t, j, TokKind.RBRACKET)
+}
+
+lemma GroupFollowFacts(t: seq<Token>, j: int, top: bool)
+  requires GroupFollow(t, j, top)
+  ensures !K(t, j, TokKind.COMMA) && !K(t, j, TokKind.AS) && !K(t, j, TokKind.SEMICOLON) && !K(t, j, TokKind.DOT)
+  ensures !(K(t, j, TokKind.IDENTIFIER) && CallParen(t, j + 1))
+  ensures CallParen(t, j) ==> top && !AggViable(t, j - 1)
+  ensures top ==> StartsOpAny(t, j)
+{
+  if top { OperandAtStarts(t, j); }
 }
 
 /** γ's grouping, ended where its follow starts */
-ghost predicate GroupF(t: seq<Token>, pos: int, j: int, keys: seq<ColumnRef>, aggs: seq<AggregateExpr>)
+ghost predicate GroupF(t: seq<Token>, pos: int, j: int, keys: seq<ColumnRef>, aggs: seq<AggregateExpr>, top: bool)
 {
-  GGrouping(t, pos, j, keys, aggs) && GroupFollow(t, j)
+  GGrouping(t, pos, j, keys, aggs) && GroupFollow(t, j, top)
+}
+
+/** The name at p begins aggregates, as aggStart decides */
+ghost predicate AggStartB(t: seq<Token>, p: int, top: bool)
+{
+  K(t, p, TokKind.IDENTIFIER) && CallParen(t, p + 1) && (!top || AggViable(t, p))
 }
 
 /** Where a grouping column list stops: the parser's loop stops exactly here */
-ghost predicate KeysStop(t: seq<Token>, k: int)
+ghost predicate KeysStop(t: seq<Token>, k: int, top: bool)
 {
-  !K(t, k, TokKind.DOT) && !CallParen(t, k) &&
-  (K(t, k, TokKind.COMMA) ==> K(t, k + 1, TokKind.IDENTIFIER) && CallParen(t, k + 2))
+  !K(t, k, TokKind.DOT) && (CallParen(t, k) ==> top && !AggViable(t, k - 1)) &&
+  (K(t, k, TokKind.COMMA) ==> K(t, k + 1, TokKind.IDENTIFIER) && AggStartB(t, k + 1, top))
+}
+
+/** A column list with a "(" directly after its first name has only that name */
+lemma ColumnsCallParen(t: seq<Token>, i: int, j: int, cs: seq<ColumnRef>)
+  requires GColumns(t, i, j, cs) && CallParen(t, i + 1)
+  ensures j == i + 1
+{
+  ColumnsSecond(t, i, j, cs);
 }
 
 lemma AggregatesStart(t: seq<Token>, i: int, j: int, as_: seq<AggregateExpr>)
@@ -679,21 +731,22 @@ lemma AggregatesStart(t: seq<Token>, i: int, j: int, as_: seq<AggregateExpr>)
 }
 
 /** The parts of a grouping: its columns end at kk, its aggregates start at ap */
-lemma GroupPlan(t: seq<Token>, pos: int, j: int, keys: seq<ColumnRef>, aggs: seq<AggregateExpr>) returns (kk: int, ap: int)
-  requires GroupF(t, pos, j, keys, aggs)
+lemma GroupPlan(t: seq<Token>, pos: int, j: int, keys: seq<ColumnRef>, aggs: seq<AggregateExpr>, top: bool) returns (kk: int, ap: int)
+  requires GroupF(t, pos, j, keys, aggs, top)
   ensures pos <= kk <= ap <= j
-  ensures |keys| == 0 ==> kk == pos && !(K(t, pos, TokKind.IDENTIFIER) && !CallParen(t, pos + 1))
-  ensures |keys| > 0 ==> pos < kk && GColumns(t, pos, kk, keys) && KeysStop(t, kk) && K(t, pos, TokKind.IDENTIFIER) && !CallParen(t, pos + 1)
-  ensures |aggs| == 0 ==> |keys| > 0 && kk == j && ap == j && GroupFollow(t, j)
-  ensures |aggs| > 0 ==> AggsF(t, ap, j, aggs) && ((ap == kk + 1 && (K(t, kk, TokKind.SEMICOLON) || (|keys| > 0 && K(t, kk, TokKind.COMMA)))) || (ap == kk && !K(t, kk, TokKind.SEMICOLON) && !K(t, kk, TokKind.COMMA) && (|keys| > 0 ==> K(t, kk, TokKind.IDENTIFIER) && CallParen(t, kk + 1))))
+  ensures |keys| == 0 ==> kk == pos && !(K(t, pos, TokKind.IDENTIFIER) && !AggStartB(t, pos, top))
+  ensures |keys| > 0 ==> pos < kk && GColumns(t, pos, kk, keys) && KeysStop(t, kk, top) && K(t, pos, TokKind.IDENTIFIER) && !AggStartB(t, pos, top)
+  ensures |aggs| == 0 ==> |keys| > 0 && kk == j && ap == j && GroupFollow(t, j, top)
+  ensures |aggs| > 0 ==> AggsF(t, ap, j, aggs) && ((ap == kk + 1 && (K(t, kk, TokKind.SEMICOLON) || (|keys| > 0 && K(t, kk, TokKind.COMMA)))) || (ap == kk && !K(t, kk, TokKind.SEMICOLON) && !K(t, kk, TokKind.COMMA) && (|keys| > 0 ==> AggStartB(t, kk, top))))
 {
-  GroupFollowFacts(t, j);
+  GroupFollowFacts(t, j, top);
   if |aggs| == 0 {
     ColumnsFirst(t, pos, j, keys);
     ColumnsSecond(t, pos, j, keys);
     ColumnsNonEmpty(t, pos, j, keys);
-    assert !K(t, j, TokKind.DOT) && !CallParen(t, j) && !K(t, j, TokKind.COMMA);
-    assert KeysStop(t, j);
+    assert !K(t, j, TokKind.DOT) && !K(t, j, TokKind.COMMA);
+    assert KeysStop(t, j, top);
+    if CallParen(t, pos + 1) { ColumnsCallParen(t, pos, j, keys); }
     kk, ap := j, j;
   } else if |keys| > 0 {
     kk :| pos < kk < j && GColumns(t, pos, kk, keys) &&
@@ -703,19 +756,22 @@ lemma GroupPlan(t: seq<Token>, pos: int, j: int, keys: seq<ColumnRef>, aggs: seq
     if GAggregates(t, kk, j, aggs) {
       AggregatesStart(t, kk, j, aggs);
       assert K(t, kk, TokKind.IDENTIFIER) && !K(t, kk, TokKind.DOT) && !CallParen(t, kk);
+      if top { assert AggViable(t, kk); }
       ap := kk;
     } else {
       AggregatesStart(t, kk + 1, j, aggs);
       assert K(t, kk, TokKind.SEMICOLON) || K(t, kk, TokKind.COMMA);
       assert !K(t, kk, TokKind.DOT) && !CallParen(t, kk);
       assert K(t, kk + 1, TokKind.IDENTIFIER) && CallParen(t, kk + 2);
+      if top { assert AggViable(t, kk + 1); }
       ap := kk + 1;
     }
-    assert KeysStop(t, kk);
-    if kk == pos + 1 { assert !CallParen(t, pos + 1); }
+    assert KeysStop(t, kk, top);
+    if CallParen(t, pos + 1) { ColumnsCallParen(t, pos, kk, keys); }
   } else {
     if GAggregates(t, pos, j, aggs) {
       AggregatesStart(t, pos, j, aggs);
+      if top { assert AggViable(t, pos); }
       kk, ap := pos, pos;
     } else {
       kk, ap := pos, pos + 1;
@@ -724,9 +780,9 @@ lemma GroupPlan(t: seq<Token>, pos: int, j: int, keys: seq<ColumnRef>, aggs: seq
 }
 
 /** In γ's grouping columns, the parser goes on after a column exactly when the list does */
-lemma KeysContinue(t: seq<Token>, e: int, kk: int, acc: seq<ColumnRef>, keys: seq<ColumnRef>)
-  requires Rest(e, kk, acc, keys, ColumnsTail(t)) && KeysStop(t, kk) && e <= kk
-  ensures (e < kk) <==> (K(t, e, TokKind.COMMA) && K(t, e + 1, TokKind.IDENTIFIER) && !CallParen(t, e + 2))
+lemma KeysContinue(t: seq<Token>, e: int, kk: int, acc: seq<ColumnRef>, keys: seq<ColumnRef>, top: bool)
+  requires Rest(e, kk, acc, keys, ColumnsTail(t)) && KeysStop(t, kk, top) && e <= kk
+  ensures (e < kk) <==> (K(t, e, TokKind.COMMA) && K(t, e + 1, TokKind.IDENTIFIER) && !AggStartB(t, e + 1, top))
   ensures !K(t, e, TokKind.DOT)
 {
   if e < kk {
@@ -737,8 +793,8 @@ lemma KeysContinue(t: seq<Token>, e: int, kk: int, acc: seq<ColumnRef>, keys: se
 }
 
 /** The next grouping column, as parseColumnRef reads it */
-lemma GroupColsStep(t: seq<Token>, pos: int, p: int, end: int, cols: seq<ColumnRef>, kk: int, keys: seq<ColumnRef>)
-  requires 0 <= pos <= p <= |t| && KeysStop(t, kk)
+lemma GroupColsStep(t: seq<Token>, pos: int, p: int, end: int, cols: seq<ColumnRef>, kk: int, keys: seq<ColumnRef>, top: bool)
+  requires 0 <= pos <= p <= |t| && KeysStop(t, kk, top)
   requires (|cols| == 0 && p == pos && GColumns(t, pos, kk, keys)) || (|cols| > 0 && p - 1 < kk && Rest(p - 1, kk, cols, keys, ColumnsTail(t)))
   ensures parseColumnRef(t, p, end).ok? && parseColumnRef(t, p, end).pos <= kk
   ensures Rest(parseColumnRef(t, p, end).pos, kk, cols + [parseColumnRef(t, p, end).col], keys, ColumnsTail(t))
@@ -746,13 +802,13 @@ lemma GroupColsStep(t: seq<Token>, pos: int, p: int, end: int, cols: seq<ColumnR
   if |cols| == 0 {
     ColumnsSplit(t, pos, kk, keys);
     var e :| pos < e <= kk && GColumn(t, pos, e, keys[0]) && Rest(e, kk, [keys[0]], keys, ColumnsTail(t));
-    KeysContinue(t, e, kk, [keys[0]], keys);
+    KeysContinue(t, e, kk, [keys[0]], keys, top);
     ColumnRefComplete(t, pos, end, e, keys[0]);
     assert cols + [keys[0]] == [keys[0]];
   } else {
     var e, acc' :| p - 1 < e <= kk && ColumnsTail(t)(p - 1, e, cols, acc') && Rest(e, kk, acc', keys, ColumnsTail(t));
     var c :| GColumn(t, p, e, c) && acc' == cols + [c];
-    KeysContinue(t, e, kk, acc', keys);
+    KeysContinue(t, e, kk, acc', keys, top);
     ColumnRefComplete(t, p, end, e, c);
   }
 }
@@ -761,7 +817,7 @@ lemma GroupColsStep(t: seq<Token>, pos: int, p: int, end: int, cols: seq<ColumnR
 ghost predicate SubGroupF(t: seq<Token>, pos: int, j: int, keys: seq<ColumnRef>, aggs: seq<AggregateExpr>)
 {
   (Bracketed(t, pos, j) && GGrouping(t, pos + 1, j - 1, keys, aggs)) ||
-  (!K(t, pos, TokKind.LBRACKET) && GGrouping(t, pos, j, keys, aggs) && OperandAt(t, j))
+  (!K(t, pos, TokKind.LBRACKET) && GGrouping(t, pos, j, keys, aggs) && OperandAt(t, j) && GroupParenOK(t, j))
 }
 
 /** The aggregates after "columns γ", followed by the operand (or in brackets) */
@@ -782,20 +838,20 @@ lemma FolUFacts(t: seq<Token>, j: int)
 }
 
 lemma OperandAtFrom(t: seq<Token>, k: int, j: int, r: RANode)
-  requires GUnary(t, k, j, r) && !CallParen(t, k) && FolU(t, j)
-  ensures OperandAt(t, k) && StartsOp(t, k)
+  requires GUnary(t, k, j, r) && FolU(t, j)
+  ensures OperandAt(t, k) && StartsOpAny(t, k) && (!CallParen(t, k) ==> StartsOp(t, k))
   ensures !K(t, k, TokKind.COMMA) && !K(t, k, TokKind.DOT) && !K(t, k, TokKind.ASC) && !K(t, k, TokKind.DESC) && !K(t, k, TokKind.AS)
 {
-  UnaryStartsOp(t, k, j, r);
+  UnaryStartsAny(t, k, j, r);
 }
 
 /** The parts of a unary expression, by its first token */
 lemma UnaryCases(t: seq<Token>, pos: int, j: int, n: RANode) returns (k: int, m: int)
   requires GUnary(t, pos, j, n) && FolU(t, j)
-  ensures K(t, pos, TokKind.SIGMA) ==> n.selection? && pos + 1 < k < j && GUnary(t, k, j, n.relation) && !CallParen(t, k) && SubCondThenOperand(t, pos + 1, k, n.condition) && (K(t, pos + 1, TokKind.LPAREN) ==> GCond(t, pos + 1, k, n.condition))
+  ensures K(t, pos, TokKind.SIGMA) ==> n.selection? && pos + 1 < k < j && GUnary(t, k, j, n.relation) && CondParenOK(t, k) && SubCondThenOperand(t, pos + 1, k, n.condition) && (K(t, pos + 1, TokKind.LPAREN) ==> GCond(t, pos + 1, k, n.condition))
   ensures K(t, pos, TokKind.PI) ==> n.projection? && pos + 1 < k < j && GUnary(t, k, j, n.relation) && !K(t, pos + 1, TokKind.LPAREN) && ColsSubF(t, pos + 1, k, n.columns_projection)
-  ensures K(t, pos, TokKind.RHO) ==> n.rename? && pos + 1 < k < j && GUnary(t, k, j, n.relation) && !CallParen(t, k) && (n.relationName.Some? ==> n.mappings == [] && RelRenameThenOperand(t, pos + 1, k, n.relationName.value, n.columnNames)) && (n.relationName.None? ==> n.columnNames.None? && MappingsSubF(t, pos + 1, k, n.mappings) && MappingsSub(t, pos + 1, k, n.mappings) && !K(t, pos + 1, TokKind.LPAREN))
-  ensures K(t, pos, TokKind.GAMMA) ==> n.group? && pos + 1 < k < j && GUnary(t, k, j, n.relation) && !CallParen(t, k) && SubGroupF(t, pos + 1, k, n.groupBy, n.aggregates) && !K(t, pos + 1, TokKind.LPAREN)
+  ensures K(t, pos, TokKind.RHO) ==> n.rename? && pos + 1 < k < j && GUnary(t, k, j, n.relation) && RenameParenOK(t, k) && (n.relationName.Some? ==> n.mappings == [] && RelRenameThenOperand(t, pos + 1, k, n.relationName.value, n.columnNames)) && (n.relationName.None? ==> n.columnNames.None? && MappingsSubF(t, pos + 1, k, n.mappings) && MappingsSub(t, pos + 1, k, n.mappings) && !K(t, pos + 1, TokKind.LPAREN))
+  ensures K(t, pos, TokKind.GAMMA) ==> n.group? && pos + 1 < k < j && GUnary(t, k, j, n.relation) && GroupParenOK(t, k) && SubGroupF(t, pos + 1, k, n.groupBy, n.aggregates) && !K(t, pos + 1, TokKind.LPAREN)
   ensures K(t, pos, TokKind.TAU) ==> n.sort? && pos + 1 < k < j && GUnary(t, k, j, n.relation) && SortsSubF(t, pos + 1, k, n.columns_sort) && !K(t, pos + 1, TokKind.LPAREN)
   ensures K(t, pos, TokKind.DELTA) ==> n.distinct? && GUnary(t, pos + 1, j, n.relation)
   ensures K(t, pos, TokKind.IDENTIFIER) ==>
@@ -803,7 +859,7 @@ lemma UnaryCases(t: seq<Token>, pos: int, j: int, n: RANode) returns (k: int, m:
              GColumns(t, pos, pos + 1, [ColumnRef(None, W(t, pos))]) && !K(t, pos + 1, TokKind.COMMA) && !K(t, pos + 1, TokKind.DOT) &&
              !K(t, pos + 1, TokKind.GAMMA)) ||
             (n.group? && pos < k && k + 1 < m < j && GColumns(t, pos, k, n.groupBy) && !K(t, k, TokKind.COMMA) && !K(t, k, TokKind.DOT) &&
-             K(t, k, TokKind.GAMMA) && SubAggsF(t, k + 1, m, n.aggregates) && GUnary(t, m, j, n.relation) && !CallParen(t, m))
+             K(t, k, TokKind.GAMMA) && SubAggsF(t, k + 1, m, n.aggregates) && GUnary(t, m, j, n.relation) && GroupParenOK(t, m))
   ensures K(t, pos, TokKind.LPAREN) ==> K(t, j - 1, TokKind.RPAREN) && pos + 1 < j - 1 && GExpr(t, pos + 1, j - 1, n)
   ensures K(t, pos, TokKind.SIGMA) || K(t, pos, TokKind.PI) || K(t, pos, TokKind.RHO) || K(t, pos, TokKind.GAMMA) ||
           K(t, pos, TokKind.TAU) || K(t, pos, TokKind.DELTA) || K(t, pos, TokKind.IDENTIFIER) || K(t, pos, TokKind.LPAREN)
@@ -814,11 +870,11 @@ lemma UnaryCases(t: seq<Token>, pos: int, j: int, n: RANode) returns (k: int, m:
     if !(K(t, j - 1, TokKind.RPAREN) && pos + 1 < j - 1 && GExpr(t, pos + 1, j - 1, n)) {
       assert n.group?;
       var kk, mm :| pos < kk && kk + 1 < mm < j && GColumns(t, pos, kk, n.groupBy) && K(t, kk, TokKind.GAMMA) &&
-         GSubAggregates(t, kk + 1, mm, n.aggregates) && GUnary(t, mm, j, n.relation) && !CallParen(t, mm);
+         GSubAggregates(t, kk + 1, mm, n.aggregates) && GUnary(t, mm, j, n.relation) && GroupParenOK(t, mm);
       ColumnsFirst(t, pos, kk, n.groupBy);
     }
   } else if n.selection? {
-    k :| pos + 1 < k < j && GSubCond(t, pos + 1, k, n.condition) && GUnary(t, k, j, n.relation) && !CallParen(t, k);
+    k :| pos + 1 < k < j && GSubCond(t, pos + 1, k, n.condition) && GUnary(t, k, j, n.relation) && CondParenOK(t, k);
     OperandAtFrom(t, k, j, n.relation);
     if !Bracketed(t, pos + 1, k) || !GCond(t, pos + 2, k - 1, n.condition) { CondFirst(t, pos + 1, k, n.condition); }
   } else if n.projection? {
@@ -827,26 +883,26 @@ lemma UnaryCases(t: seq<Token>, pos: int, j: int, n: RANode) returns (k: int, m:
     if !Bracketed(t, pos + 1, k) || !GColumns(t, pos + 2, k - 1, n.columns_projection) { ColumnsFirst(t, pos + 1, k, n.columns_projection); }
     else { }
   } else if n.rename? {
-    k :| pos + 1 < k < j && GSubRenaming(t, pos + 1, k, n.mappings, n.relationName, n.columnNames) && GUnary(t, k, j, n.relation) && !CallParen(t, k);
+    k :| pos + 1 < k < j && GSubRenaming(t, pos + 1, k, n.mappings, n.relationName, n.columnNames) && GUnary(t, k, j, n.relation) && RenameParenOK(t, k);
     OperandAtFrom(t, k, j, n.relation);
     if n.relationName.None? {
       if Bracketed(t, pos + 1, k) && GRenaming(t, pos + 2, k - 1, n.mappings, n.relationName, n.columnNames) { }
       else { MappingsAt(t, pos + 1, k, n.mappings, 0); }
     }
   } else if n.group? && K(t, pos, TokKind.GAMMA) {
-    if !(exists k :: pos + 1 < k < j && GSubGrouping(t, pos + 1, k, n.groupBy, n.aggregates) && GUnary(t, k, j, n.relation) && !CallParen(t, k)) {
+    if !(exists k :: pos + 1 < k < j && GSubGrouping(t, pos + 1, k, n.groupBy, n.aggregates) && GUnary(t, k, j, n.relation) && GroupParenOK(t, k)) {
       var kk, mm :| pos < kk && kk + 1 < mm < j && GColumns(t, pos, kk, n.groupBy) && K(t, kk, TokKind.GAMMA) &&
-         GSubAggregates(t, kk + 1, mm, n.aggregates) && GUnary(t, mm, j, n.relation) && !CallParen(t, mm);
+         GSubAggregates(t, kk + 1, mm, n.aggregates) && GUnary(t, mm, j, n.relation) && GroupParenOK(t, mm);
       ColumnsFirst(t, pos, kk, n.groupBy);
     }
-    k :| pos + 1 < k < j && GSubGrouping(t, pos + 1, k, n.groupBy, n.aggregates) && GUnary(t, k, j, n.relation) && !CallParen(t, k);
+    k :| pos + 1 < k < j && GSubGrouping(t, pos + 1, k, n.groupBy, n.aggregates) && GUnary(t, k, j, n.relation) && GroupParenOK(t, k);
     OperandAtFrom(t, k, j, n.relation);
     if !(Bracketed(t, pos + 1, k) && GGrouping(t, pos + 2, k - 1, n.groupBy, n.aggregates)) {
       GroupingFirst(t, pos + 1, k, n.groupBy, n.aggregates);
     }
   } else if n.group? {
     k, m :| pos < k && k + 1 < m < j && GColumns(t, pos, k, n.groupBy) && K(t, k, TokKind.GAMMA) &&
-       GSubAggregates(t, k + 1, m, n.aggregates) && GUnary(t, m, j, n.relation) && !CallParen(t, m);
+       GSubAggregates(t, k + 1, m, n.aggregates) && GUnary(t, m, j, n.relation) && GroupParenOK(t, m);
     OperandAtFrom(t, m, j, n.relation);
     ColumnsFirst(t, pos, k, n.groupBy);
     if !(Bracketed(t, k + 1, m) && GAggregates(t, k + 2, m - 1, n.aggregates)) { AggregatesStart(t, k + 1, m, n.aggregates); }
@@ -898,7 +954,7 @@ lemma UnaryFirst(t: seq<Token>, k: int, m: int, u: RANode)
 {
   if u.group? && !K(t, k, TokKind.GAMMA) && !K(t, k, TokKind.LPAREN) {
     var kk, mm :| k < kk && kk + 1 < mm < m && GColumns(t, k, kk, u.groupBy) && K(t, kk, TokKind.GAMMA) &&
-      GSubAggregates(t, kk + 1, mm, u.aggregates) && GUnary(t, mm, m, u.relation) && !CallParen(t, mm);
+      GSubAggregates(t, kk + 1, mm, u.aggregates) && GUnary(t, mm, m, u.relation) && GroupParenOK(t, mm);
     ColumnsFirst(t, k, kk, u.groupBy);
   }
 }
@@ -1007,7 +1063,7 @@ lemma LeftmostUnaryJoin(t: seq<Token>, x: int, y: int, e: RANode) returns (b1: i
     b1, U1 := LeftmostUnaryJoin(t, x, k, e.left);
   } else {
     var k, m :| x < k && k + 1 < m < y && GJoin(t, x, k, e.left) && CondJoinOp(t, k, e) &&
-      GSubCond(t, k + 1, m, e.condition) && GUnary(t, m, y, e.right) && !CallParen(t, m);
+      GSubCond(t, k + 1, m, e.condition) && GUnary(t, m, y, e.right) && CondParenOK(t, m);
     b1, U1 := LeftmostUnaryJoin(t, x, k, e.left);
   }
 }
@@ -1018,7 +1074,7 @@ lemma UnaryNonEmpty(t: seq<Token>, x: int, y: int, u: RANode)
 {
   if u.group? && !K(t, x, TokKind.GAMMA) && !(K(t, x, TokKind.LPAREN) && K(t, y - 1, TokKind.RPAREN) && x + 1 < y - 1 && GExpr(t, x + 1, y - 1, u)) {
     var kk, mm :| x < kk && kk + 1 < mm < y && GColumns(t, x, kk, u.groupBy) && K(t, kk, TokKind.GAMMA) &&
-      GSubAggregates(t, kk + 1, mm, u.aggregates) && GUnary(t, mm, y, u.relation) && !CallParen(t, mm);
+      GSubAggregates(t, kk + 1, mm, u.aggregates) && GUnary(t, mm, y, u.relation) && GroupParenOK(t, mm);
   }
 }
 
@@ -1072,7 +1128,7 @@ ghost predicate JoinStep(t: seq<Token>, p: int, k: int, m: int, l: RANode, n: RA
   ((n.crossProduct? || n.naturalJoin? || n.division? || n.leftSemiJoin? || n.rightSemiJoin? || n.antiJoin?) &&
    n.left == l && PlainJoinOp(t, p, n) && m == p + 1 && p + 1 < k && GUnary(t, p + 1, k, n.right)) ||
   ((n.thetaJoin? || n.leftJoin? || n.rightJoin? || n.fullJoin?) &&
-   n.left == l && CondJoinOp(t, p, n) && p + 1 < m < k && GSubCond(t, p + 1, m, n.condition) && GUnary(t, m, k, n.right) && !CallParen(t, m))
+   n.left == l && CondJoinOp(t, p, n) && p + 1 < m < k && GSubCond(t, p + 1, m, n.condition) && GUnary(t, m, k, n.right) && CondParenOK(t, m))
 }
 
 /** The steps from (p, l) to (j, n) */
@@ -1111,7 +1167,7 @@ lemma JoinToSpine(t: seq<Token>, i: int, j: int, n: RANode) returns (b: int, u: 
     SpineSnoc(t, b, u, k, n.left, j, k + 1, n);
   } else {
     var k, m :| i < k && k + 1 < m < j && GJoin(t, i, k, n.left) && CondJoinOp(t, k, n) &&
-      GSubCond(t, k + 1, m, n.condition) && GUnary(t, m, j, n.right) && !CallParen(t, m);
+      GSubCond(t, k + 1, m, n.condition) && GUnary(t, m, j, n.right) && CondParenOK(t, m);
     b, u := JoinToSpine(t, i, k, n.left);
     assert JoinStep(t, k, j, m, n.left, n);
     SpineSnoc(t, b, u, k, n.left, j, m, n);
@@ -1140,7 +1196,7 @@ lemma SpineNext(t: seq<Token>, p: int, l: RANode, j: int, n: RANode) returns (k:
              (forall z, x {:trigger GCond(t, p + 1, z, x)} :: !GCond(t, p + 1, z, x))) ||
             (n'.thetaJoin? && n' == thetaJoin(n'.condition, l, n'.right) &&
              (K(t, p + 1, TokKind.LBRACKET) ==> Bracketed(t, p + 1, m) && GCond(t, p + 2, m - 1, n'.condition)) &&
-             (!K(t, p + 1, TokKind.LBRACKET) ==> GCond(t, p + 1, m, n'.condition) && StartsOp(t, m)))
+             (!K(t, p + 1, TokKind.LBRACKET) ==> GCond(t, p + 1, m, n'.condition) && TopFol(t, m)))
   ensures K(t, p, TokKind.LEFTJOIN) || K(t, p, TokKind.RIGHTJOIN) || K(t, p, TokKind.FULLJOIN) ==>
             SubCondThenOperand(t, p + 1, m, n'.condition) &&
             (K(t, p, TokKind.LEFTJOIN) ==> n' == leftJoin(n'.condition, l, n'.right)) &&
@@ -1156,7 +1212,7 @@ lemma SpineNext(t: seq<Token>, p: int, l: RANode, j: int, n: RANode) returns (k:
     }
   }
   if CondJoinOp(t, p, n') {
-    UnaryStartsOp(t, m, k, n'.right);
+    UnaryStartsAny(t, m, k, n'.right);
     if K(t, p + 1, TokKind.LBRACKET) {
       if !(Bracketed(t, p + 1, m) && GCond(t, p + 2, m - 1, n'.condition)) { CondFirst(t, p + 1, m, n'.condition); }
     }
@@ -1413,9 +1469,9 @@ lemma UnaryLast(t: seq<Token>, i: int, j: int, u: RANode)
   } else if u.table? {
   } else if u.distinct? {
     UnaryLast(t, i + 1, j, u.relation);
-  } else if u.group? && !(K(t, i, TokKind.GAMMA) && exists k :: i + 1 < k < j && GSubGrouping(t, i + 1, k, u.groupBy, u.aggregates) && GUnary(t, k, j, u.relation) && !CallParen(t, k)) {
+  } else if u.group? && !(K(t, i, TokKind.GAMMA) && exists k :: i + 1 < k < j && GSubGrouping(t, i + 1, k, u.groupBy, u.aggregates) && GUnary(t, k, j, u.relation) && GroupParenOK(t, k)) {
     var k, m :| i < k && k + 1 < m < j && GColumns(t, i, k, u.groupBy) && K(t, k, TokKind.GAMMA) &&
-       GSubAggregates(t, k + 1, m, u.aggregates) && GUnary(t, m, j, u.relation) && !CallParen(t, m);
+       GSubAggregates(t, k + 1, m, u.aggregates) && GUnary(t, m, j, u.relation) && GroupParenOK(t, m);
     UnaryLast(t, m, j, u.relation);
   } else {
     var k :| i < k < j && GUnary(t, k, j, u.relation);

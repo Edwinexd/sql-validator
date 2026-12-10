@@ -16,6 +16,7 @@ import {
   parseEBNF,
   type Piece,
   Recognizer,
+  FREE_PARENS,
   renderTerminals,
   SentenceGenerator,
   SPELLINGS,
@@ -38,14 +39,14 @@ function parserAccepts(text: string): boolean {
 function grammarAccepts(text: string): boolean | null {
   const l = lex(text);
   if (l.tag === "err") return null;
-  return recognizer.accepts(terminalsOf(l.tokens));
+  return recognizer.accepts(terminalsOf(l.tokens, grammar));
 }
 
 describe("formal grammar (docs/ra-grammar.ebnf)", () => {
   it("is well-formed: every symbol is defined and every terminal has spellings", () => {
     for (const lit of grammar.literals) expect(SPELLINGS[lit], `terminal "${lit}"`).toBeDefined();
     for (const cls of grammar.tokenClasses) {
-      if (cls !== "CALL_LPAREN") expect(SPELLINGS[cls], `token class ${cls}`).toBeDefined();
+      if (cls !== "CALL_LPAREN" && !FREE_PARENS.has(cls)) expect(SPELLINGS[cls], `token class ${cls}`).toBeDefined();
     }
     // Every nonterminal is reachable from the start symbol
     const reachable = new Set([grammar.start]);
@@ -82,12 +83,21 @@ describe("formal grammar (docs/ra-grammar.ebnf)", () => {
     const rand = new Rand(20261209);
     const gen = new SentenceGenerator(grammar, () => rand.next());
     const failures: string[] = [];
+    let free = 0;
     for (let n = 0; n < 3000; n++) {
-      const text = joinPieces(renderTerminals(gen.generate(n % 3 === 0 ? 12 : 8), () => rand.next()));
-      expect(grammarAccepts(text), `grammar rejects its own sentence: ${text}`).toBe(true);
+      const terminals = gen.generate(n % 3 === 0 ? 12 : 8);
+      const text = joinPieces(renderTerminals(terminals, () => rand.next()));
+      // A "(" generated as COND_/LIST_/AGG_LPAREN may land where the subscript can
+      // use it, and then the sentence is not the grammar's; any other must be
+      if (!grammarAccepts(text)) {
+        expect(terminals.some(t => FREE_PARENS.has(t)), `grammar rejects its own sentence: ${text}`).toBe(true);
+        continue;
+      }
+      if (terminals.some(t => FREE_PARENS.has(t))) free++;
       if (!parserAccepts(text)) failures.push(text);
     }
     expect(failures.slice(0, 10)).toEqual([]);
+    expect(free).toBeGreaterThan(50);
   }, 60_000);
 
   it("the parser accepts exactly the grammar's language on mutated sentences (8000 mutants)", () => {
@@ -155,21 +165,36 @@ describe("formal grammar (docs/ra-grammar.ebnf)", () => {
     expect(accepted).toBeGreaterThan(50);
   }, 60_000);
 
-  // In a condition, ρ or γ subscript, name( is always a call, column list or
-  // aggregate; an operand after a name needs a space before its parenthesis.
+  // In a condition, ρ or γ subscript, name( is a call, column list or aggregate
+  // when the subscript can go on from it; otherwise the "(" starts the operand.
   it.each([
-    ["σ f(x) = b(R)", false],
+    ["σ f(x) = b(R)", true],
     ["σ f(x) = b (R)", true],
     ["σ a = b(c) (R)", true],
+    ["σ a = b(c)(R)", true],
+    ["σ a = b(c) AND d = 1 (R)", true],
+    ["π a (σ b = c(R))", true],
+    ["σ a = b(R × S)", true],
+    ["σ A.a = B.b(R)", true],
     ["R ⋈ f(x) = b (S)", true],
-    ["R ⋈ a = b(S)", false],
+    ["R ⋈ a = b(S)", true],
+    ["R ⋈ R.a = S.b(S)", true],
     ["ρ S(a) (R)", true],
-    ["ρ S(a)", false],
-    ["γ a(R)", false],
+    ["ρ S(a)", true],
+    ["ρ a → b(R)", true],
+    ["ρ [S(a)]", false],
+    ["γ a(R)", true],
+    ["γ a, b(R)", true],
     ["γ a (R)", true],
+    ["γ COUNT(x) AS n(R)", true],
+    ["γ [a(R)]", false],
     ["γ COUNT (x) (R)", false],
     ["γ a COUNT(x) R", true],
     ["π a(R)", true],
+    // read as a call, list or aggregates because an operand follows: written without a space, on the student
+    ["x ← σ a = b(R)\nS", true],
+    ["x ← ρ S(a)\nR", true],
+    ["σ a = b(R) S", true],
   ] as const)("a parenthesis directly after a name: %j accepted = %s", (text, accepted) => {
     expect(grammarAccepts(text)).toBe(accepted);
     expect(parserAccepts(text)).toBe(accepted);

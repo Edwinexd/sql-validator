@@ -247,14 +247,69 @@ ghost predicate GSubSorting(t: seq<Token>, i: int, j: int, ss: seq<SortColumn>)
   (Bracketed(t, i, j) && GSorting(t, i + 1, j - 1, ss)) || GSorting(t, i, j, ss)
 }
 
+// ─── A "(" directly after a name, before the operand ─────────────────────────
+//
+// After a condition, a renaming or a grouping written without brackets, the
+// operand may begin with a "(" written directly after the subscript's last name
+// (σ a = b(R), ρ S(R), γ city(R)) exactly when the subscript cannot read that
+// name and parenthesis as its own: a function call the condition goes on from,
+// ρ's column list, or γ's aggregates, each followed by what may follow it there.
+
+/** A token that can begin the operand after a subscript (other than a "(" directly after a name) */
+ghost predicate StartsOp(t: seq<Token>, p: int)
+{
+  (K(t, p, TokKind.IDENTIFIER) && !AssignStart(t, p)) || (K(t, p, TokKind.LPAREN) && !CallParen(t, p)) ||
+  K(t, p, TokKind.SIGMA) || K(t, p, TokKind.PI) || K(t, p, TokKind.RHO) || K(t, p, TokKind.GAMMA) ||
+  K(t, p, TokKind.TAU) || K(t, p, TokKind.DELTA)
+}
+
+/** A token that can begin an operand, any "(" included */
+ghost predicate StartsOpAny(t: seq<Token>, p: int) { StartsOp(t, p) || K(t, p, TokKind.LPAREN) }
+
+/** A comparator */
+ghost predicate CmpAt(t: seq<Token>, p: int)
+{
+  K(t, p, TokKind.EQ) || K(t, p, TokKind.NEQ) || K(t, p, TokKind.LT) || K(t, p, TokKind.GT) || K(t, p, TokKind.LTE) || K(t, p, TokKind.GTE)
+}
+
+/** name(…) at i is a function call that a condition goes on from: a comparator, and, or, or an operand */
+ghost predicate CallViable(t: seq<Token>, i: int)
+{
+  exists m, args {:trigger GValue(t, i, m, ValueExpr.functionCall(W(t, i), args))} ::
+    GValue(t, i, m, ValueExpr.functionCall(W(t, i), args)) &&
+    (CmpAt(t, m) || K(t, m, TokKind.AND) || K(t, m, TokKind.OR) || StartsOpAny(t, m))
+}
+
+/** (a, b) at k is a list of names followed by an operand */
+ghost predicate ListViable(t: seq<Token>, k: int)
+{
+  exists m, ns {:trigger GParenNames(t, k, m, ns)} :: GParenNames(t, k, m, ns) && StartsOpAny(t, m)
+}
+
+/** Aggregates start at i, followed by an operand */
+ghost predicate AggViable(t: seq<Token>, i: int)
+{
+  exists m, as_ {:trigger GAggregates(t, i, m, as_)} :: GAggregates(t, i, m, as_) && StartsOpAny(t, m)
+}
+
+/** The operand after a condition may start at k */
+ghost predicate CondParenOK(t: seq<Token>, k: int) { !CallParen(t, k) || !CallViable(t, k - 1) }
+
+/** The operand after a renaming may start at k */
+ghost predicate RenameParenOK(t: seq<Token>, k: int) { !CallParen(t, k) || !ListViable(t, k) }
+
+/** The operand after a grouping may start at k */
+ghost predicate GroupParenOK(t: seq<Token>, k: int) { !CallParen(t, k) || !AggViable(t, k - 1) }
+
 // ─── Relation expressions ───────────────────────────────────────────────────
 
 /**
  * unary = "σ" , subscript_condition , unary | "π" … | "ρ" … | "γ" … | "τ" … | "δ" , unary
  *       | columns , "γ" , ( "[" , aggregates , "]" | aggregates ) , unary
  *       | IDENT | lparen , expression , ")"
- * After a condition, a renaming or a grouping, the operand may not start with a
- * "(" written directly after a name (CALL_LPAREN): that "(" belongs to the subscript.
+ * After a condition, a renaming or a grouping, the operand starts with a "("
+ * written directly after a name (CALL_LPAREN) only when the subscript cannot read
+ * it (CondParenOK, RenameParenOK, GroupParenOK).
  */
 ghost predicate GUnary(t: seq<Token>, i: int, j: int, n: RANode)
   decreases j - i, 0
@@ -263,15 +318,15 @@ ghost predicate GUnary(t: seq<Token>, i: int, j: int, n: RANode)
   match n
   case table(name) => K(t, i, TokKind.IDENTIFIER) && j == i + 1 && name == W(t, i) && !AssignStart(t, i)
   case selection(c, r) =>
-    K(t, i, TokKind.SIGMA) && exists k :: i + 1 < k < j && GSubCond(t, i + 1, k, c) && GUnary(t, k, j, r) && !CallParen(t, k)
+    K(t, i, TokKind.SIGMA) && exists k :: i + 1 < k < j && GSubCond(t, i + 1, k, c) && GUnary(t, k, j, r) && CondParenOK(t, k)
   case projection(cs, r) =>
     K(t, i, TokKind.PI) && exists k :: i + 1 < k < j && GSubColumns(t, i + 1, k, cs) && GUnary(t, k, j, r)
   case rename(maps, r, rel, names) =>
-    K(t, i, TokKind.RHO) && exists k :: i + 1 < k < j && GSubRenaming(t, i + 1, k, maps, rel, names) && GUnary(t, k, j, r) && !CallParen(t, k)
+    K(t, i, TokKind.RHO) && exists k :: i + 1 < k < j && GSubRenaming(t, i + 1, k, maps, rel, names) && GUnary(t, k, j, r) && RenameParenOK(t, k)
   case group(keys, aggs, r) =>
-    (K(t, i, TokKind.GAMMA) && exists k :: i + 1 < k < j && GSubGrouping(t, i + 1, k, keys, aggs) && GUnary(t, k, j, r) && !CallParen(t, k)) ||
+    (K(t, i, TokKind.GAMMA) && exists k :: i + 1 < k < j && GSubGrouping(t, i + 1, k, keys, aggs) && GUnary(t, k, j, r) && GroupParenOK(t, k)) ||
     (exists k, m :: i < k && k + 1 < m < j && GColumns(t, i, k, keys) && K(t, k, TokKind.GAMMA) &&
-       GSubAggregates(t, k + 1, m, aggs) && GUnary(t, m, j, r) && !CallParen(t, m))
+       GSubAggregates(t, k + 1, m, aggs) && GUnary(t, m, j, r) && GroupParenOK(t, m))
   case sort(ss, r) =>
     K(t, i, TokKind.TAU) && exists k :: i + 1 < k < j && GSubSorting(t, i + 1, k, ss) && GUnary(t, k, j, r)
   case distinct(r) => K(t, i, TokKind.DELTA) && i + 1 < j && GUnary(t, i + 1, j, r)
@@ -307,7 +362,7 @@ ghost predicate GJoin(t: seq<Token>, i: int, j: int, n: RANode)
    exists k :: i < k < j - 1 && GJoin(t, i, k, n.left) && PlainJoinOp(t, k, n) && GUnary(t, k + 1, j, n.right)) ||
   ((n.thetaJoin? || n.leftJoin? || n.rightJoin? || n.fullJoin?) &&
    exists k, m :: i < k && k + 1 < m < j && GJoin(t, i, k, n.left) && CondJoinOp(t, k, n) &&
-     GSubCond(t, k + 1, m, n.condition) && GUnary(t, m, j, n.right) && !CallParen(t, m))
+     GSubCond(t, k + 1, m, n.condition) && GUnary(t, m, j, n.right) && CondParenOK(t, m))
 }
 
 /** intersection = join , { "∩" , join } */

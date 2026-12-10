@@ -45,6 +45,9 @@ lemma {:fuel GAssignment, 0, 0} {:fuel GExpr, 0, 0} StatementsCons(t: seq<Token>
 {
   var l := [a] + rest;
   assert l[0] == a && l[1..] == rest;
+  assert q < j <= p <= |t| && GAssignment(t, q, j, l[0]) && GSemis(t, j, p) &&
+         p < |t| && !K(t, p, TokKind.SEMICOLON) && (!K(t, p - 1, TokKind.SEMICOLON) ==> !K(t, p, TokKind.GAMMA) && !K(t, p, TokKind.LPAREN)) &&
+         GStatements(t, p, l[1..], res);
 }
 
 lemma AssignmentStart(t: seq<Token>, i: int, j: int, a: Assignment)

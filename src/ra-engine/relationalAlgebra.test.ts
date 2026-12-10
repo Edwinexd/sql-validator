@@ -154,6 +154,21 @@ const EQUIVALENT: [string, string][] = [
   ["X <- Person\nX <- σ[age > 20](X)\nX <- π[name](X)", "SELECT DISTINCT name FROM Person WHERE age > 20"],
   ["Person <- Person\nPerson", "SELECT * FROM Person"],
   ["P(i, n, a, c) ← Person\nπ[n](σ[a > 20](P))", "SELECT DISTINCT name FROM Person WHERE age > 20"],
+  // a "(" directly after a subscript's last name starts the operand when the subscript cannot use it
+  ["σ name = city(Teacher)", "SELECT * FROM Teacher WHERE name = city"],
+  ["σ Person.city = Teacher.city(Person × Teacher)", "SELECT * FROM Person p, Teacher t WHERE p.city = t.city"],
+  ["π name (σ name = city(Teacher))", "SELECT DISTINCT name FROM Teacher WHERE name = city"],
+  ["σ LOWER(city) = 'york'(Person)", "SELECT * FROM Person WHERE LOWER(city) = 'york'"],
+  ["σ city = LOWER(city)(Person)", "SELECT * FROM Person WHERE city = LOWER(city)"],
+  ["σ city = LOWER(city) and age > 20 (Person)", "SELECT * FROM Person WHERE city = LOWER(city) AND age > 20"],
+  ["Person ⋈ Person.id = Student.id(Student)", "SELECT * FROM Person p JOIN Student s ON p.id = s.id"],
+  ["ρ P(Person)", "SELECT * FROM Person"],
+  ["π P.name (ρ P(Person))", "SELECT DISTINCT name FROM Person"],
+  ["ρ P(i, n, a, c)(Person)", "SELECT * FROM Person"],
+  ["ρ name→fullName(Person)", "SELECT id, name AS fullName, age, city FROM Person"],
+  ["γ city(Person)", "SELECT DISTINCT city FROM Person"],
+  ["γ city; COUNT(id) AS n(Person)", "SELECT city, COUNT(id) FROM Person GROUP BY city"],
+  ["X ← σ name = city(Teacher)\nY ← π name(X)\nY", "SELECT DISTINCT name FROM Teacher WHERE name = city"],
 ];
 
 /** Inputs that are not valid relational algebra for this database */
@@ -175,6 +190,11 @@ const REJECTED: [string, RegExp][] = [
   ["σ[id = 1](Person × Student)", /ambiguous/],
   ["ρ[nope→x](Person)", /does not exist/],
   ["B ÷ A", /not a column of the dividend/],
+  // missing relations
+  ["σ name = city", /Expected a relation \(a table name or '\('\) at position 13, but got the end of the expression/],
+  ["Person ⋈ Person.id = Student.id", /Expected a relation after the join condition at position 31/],
+  ["γ COUNT(id)", /COUNT\(id\) was read as the name COUNT followed by the relation \(id\)/],
+  ["π name (σ city = 'York' (Person)", /Expected '\)' at position 32, but got the end of the expression/],
 ];
 
 describe.each(["sqlite", "postgresql"] as const)("relational algebra means the same as SQL on %s", (kind) => {

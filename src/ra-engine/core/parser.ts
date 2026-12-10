@@ -103,57 +103,21 @@ function posAt(toks: Token[], p: number, end: number): number {
 function describe(toks: Token[], p: number): string {
   //@ verify
   //@ requires 0 <= p
-  return kindName(kindAt(toks, p)) + " ('" + textAt(toks, p) + "')";
+  if (kindAt(toks, p) === "EOF") return "the end of the expression";
+  return "'" + textAt(toks, p) + "'";
 }
 
-/** The name of a token kind, as in error messages */
-function kindName(k: TokKind): string {
+/** What the parser expected, as a student writes it */
+function wantName(want: string): string {
   //@ verify
-  if (k === "SIGMA") return "SIGMA";
-  if (k === "PI") return "PI";
-  if (k === "RHO") return "RHO";
-  if (k === "GAMMA") return "GAMMA";
-  if (k === "TAU") return "TAU";
-  if (k === "DELTA") return "DELTA";
-  if (k === "CROSS") return "CROSS";
-  if (k === "STAR") return "STAR";
-  if (k === "NATJOIN") return "NATJOIN";
-  if (k === "JOIN") return "JOIN";
-  if (k === "UNION") return "UNION";
-  if (k === "INTERSECT") return "INTERSECT";
-  if (k === "MINUS") return "MINUS";
-  if (k === "DIVIDE") return "DIVIDE";
-  if (k === "LEFTJOIN") return "LEFTJOIN";
-  if (k === "RIGHTJOIN") return "RIGHTJOIN";
-  if (k === "FULLJOIN") return "FULLJOIN";
-  if (k === "LEFTSEMIJOIN") return "LEFTSEMIJOIN";
-  if (k === "RIGHTSEMIJOIN") return "RIGHTSEMIJOIN";
-  if (k === "ANTIJOIN") return "ANTIJOIN";
-  if (k === "LPAREN") return "LPAREN";
-  if (k === "RPAREN") return "RPAREN";
-  if (k === "LBRACKET") return "LBRACKET";
-  if (k === "RBRACKET") return "RBRACKET";
-  if (k === "COMMA") return "COMMA";
-  if (k === "DOT") return "DOT";
-  if (k === "SEMICOLON") return "SEMICOLON";
-  if (k === "IDENTIFIER") return "IDENTIFIER";
-  if (k === "NUMBER") return "NUMBER";
-  if (k === "STRING") return "STRING";
-  if (k === "EQ") return "EQ";
-  if (k === "NEQ") return "NEQ";
-  if (k === "LT") return "LT";
-  if (k === "GT") return "GT";
-  if (k === "LTE") return "LTE";
-  if (k === "GTE") return "GTE";
-  if (k === "AND") return "AND";
-  if (k === "OR") return "OR";
-  if (k === "NOT") return "NOT";
-  if (k === "AS") return "AS";
-  if (k === "ASC") return "ASC";
-  if (k === "DESC") return "DESC";
-  if (k === "ARROW") return "ARROW";
-  if (k === "ASSIGN") return "ASSIGN";
-  return "EOF";
+  if (want === "RPAREN") return "')'";
+  if (want === "LPAREN") return "'('";
+  if (want === "RBRACKET") return "']'";
+  if (want === "LBRACKET") return "'['";
+  if (want === "IDENTIFIER") return "a name";
+  if (want === "ARROW") return "'→'";
+  if (want === "ASSIGN") return "'←'";
+  return want;
 }
 
 function isUnaryOp(k: TokKind): boolean {
@@ -200,7 +164,7 @@ function isCallParen(toks: Token[], p: number): boolean {
 function expectedErr(toks: Token[], p: number, want: string, end: number): string {
   //@ verify
   //@ requires 0 <= p
-  return "Expected " + want + " but got " + describe(toks, p) + " at position " + `${posAt(toks, p, end)}`;
+  return "Expected " + wantName(want) + " at position " + `${posAt(toks, p, end)}` + ", but got " + describe(toks, p);
 }
 
 // ─── Programs ───────────────────────────────────────────────────────────────
@@ -340,9 +304,16 @@ function parseJoin(toks: Token[], pos: number, end: number): RelRes {
           hasCond = true;
           cond = c.cond;
           q = c.pos;
+        } else {
+          // A whole condition with nothing it can apply to (R ⋈ R.a = S.a): say so
+          const whole = parseOr(toks, q, end, true);
+          if (whole.tag === "ok") {
+            return { tag: "err", message: "Expected a relation after the join condition at position " + `${posAt(toks, whole.pos, end)}` +
+              ", but got " + describe(toks, whole.pos), pos: posAt(toks, whole.pos, end) };
+          }
         }
       }
-      const r = hasCond ? parseSubscriptOperand(toks, q, end) : parseUnary(toks, q, end);
+      const r = hasCond ? parseSubscriptOperand(toks, q, end, condParenOK(toks, q, end)) : parseUnary(toks, q, end);
       if (r.tag === "err") return { tag: "err", message: r.message, pos: r.pos };
       if (hasCond) left = { type: "thetaJoin", condition: cond, left: left, right: r.node };
       else left = { type: "naturalJoin", left: left, right: r.node };
@@ -350,7 +321,7 @@ function parseJoin(toks: Token[], pos: number, end: number): RelRes {
     } else if (k === "LEFTJOIN" || k === "RIGHTJOIN" || k === "FULLJOIN") {
       const c = parseRequiredCond(toks, p + 1, end);
       if (c.tag === "err") return { tag: "err", message: c.message, pos: c.pos };
-      const r = parseSubscriptOperand(toks, c.pos, end);
+      const r = parseSubscriptOperand(toks, c.pos, end, condParenOK(toks, c.pos, end));
       if (r.tag === "err") return { tag: "err", message: r.message, pos: r.pos };
       if (k === "LEFTJOIN") left = { type: "leftJoin", condition: c.cond, left: left, right: r.node };
       else if (k === "RIGHTJOIN") left = { type: "rightJoin", condition: c.cond, left: left, right: r.node };
@@ -384,16 +355,17 @@ function parseOperand(toks: Token[], pos: number, end: number): RelRes {
 
 /**
  * The operand after a condition, renaming or grouping: as parseOperand, but a
- * "(" directly after a name belongs to the subscript, not to the operand.
+ * "(" directly after a name starts it only when parenOK says the subscript
+ * cannot read it (condParenOK, renameParenOK, groupParenOK).
  */
-function parseSubscriptOperand(toks: Token[], pos: number, end: number): RelRes {
+function parseSubscriptOperand(toks: Token[], pos: number, end: number, parenOK: boolean): RelRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
   //@ decreases (toks.length - pos) * 32 + 30
-  if (isCallParen(toks, pos)) {
+  if (isCallParen(toks, pos) && !parenOK) {
     return { tag: "err", message: "Write a space before the '(' of the relation at position " + `${posAt(toks, pos, end)}` +
-      ": a '(' directly after a name belongs to it (a function call or a list)", pos: posAt(toks, pos, end) };
+      ": here a '(' directly after a name also reads as part of it (a function call or a list)", pos: posAt(toks, pos, end) };
   }
   return parseOperand(toks, pos, end);
 }
@@ -426,7 +398,7 @@ function parseUnary(toks: Token[], pos: number, end: number): RelRes {
     }
     if (c.tag === "err") c = parseSubscriptCond(toks, q, end);
     if (c.tag === "err") return { tag: "err", message: c.message, pos: c.pos };
-    const r = parseSubscriptOperand(toks, c.pos, end);
+    const r = parseSubscriptOperand(toks, c.pos, end, condParenOK(toks, c.pos, end));
     if (r.tag === "err") return { tag: "err", message: r.message, pos: r.pos };
     return { tag: "ok", node: { type: "selection", condition: c.cond, relation: r.node }, pos: r.pos };
   }
@@ -447,7 +419,7 @@ function parseUnary(toks: Token[], pos: number, end: number): RelRes {
     const rr = parseRelationRename(toks, q, end);
     if (rr.tag === "err") return { tag: "err", message: rr.message, pos: rr.pos };
     if (rr.tag === "ok") {
-      const r = parseSubscriptOperand(toks, rr.pos, end);
+      const r = parseSubscriptOperand(toks, rr.pos, end, renameParenOK(toks, rr.pos, end));
       if (r.tag === "err") return { tag: "err", message: r.message, pos: r.pos };
       return { tag: "ok", node: { type: "rename", mappings: [], relation: r.node, relationName: rr.name, columnNames: rr.columns }, pos: r.pos };
     }
@@ -456,7 +428,7 @@ function parseUnary(toks: Token[], pos: number, end: number): RelRes {
     }
     const maps = parseSubscriptMappings(toks, q, end);
     if (maps.tag === "err") return { tag: "err", message: maps.message, pos: maps.pos };
-    const r = parseSubscriptOperand(toks, maps.pos, end);
+    const r = parseSubscriptOperand(toks, maps.pos, end, renameParenOK(toks, maps.pos, end));
     if (r.tag === "err") return { tag: "err", message: r.message, pos: r.pos };
     return { tag: "ok", node: { type: "rename", mappings: maps.maps, relation: r.node }, pos: r.pos };
   }
@@ -467,7 +439,7 @@ function parseUnary(toks: Token[], pos: number, end: number): RelRes {
     }
     const g = parseSubscriptGroup(toks, q, end);
     if (g.tag === "err") return { tag: "err", message: g.message, pos: g.pos };
-    const r = parseSubscriptOperand(toks, g.pos, end);
+    const r = parseSubscriptOperand(toks, g.pos, end, groupParenOK(toks, g.pos, end));
     if (r.tag === "err") return { tag: "err", message: r.message, pos: r.pos };
     return { tag: "ok", node: { type: "group", groupBy: g.groupBy, aggregates: g.aggs, relation: r.node }, pos: r.pos };
   }
@@ -496,7 +468,7 @@ function parseUnary(toks: Token[], pos: number, end: number): RelRes {
     if (cols.tag === "ok" && kindAt(toks, cols.pos) === "GAMMA") {
       const aggs = parseSubscriptAggregates(toks, cols.pos + 1, end);
       if (aggs.tag === "ok") {
-        const r = parseSubscriptOperand(toks, aggs.pos, end);
+        const r = parseSubscriptOperand(toks, aggs.pos, end, groupParenOK(toks, aggs.pos, end));
         if (r.tag === "ok") {
           return { tag: "ok", node: { type: "group", groupBy: cols.cols, aggregates: aggs.aggs, relation: r.node }, pos: r.pos };
         }
@@ -511,7 +483,7 @@ function parseUnary(toks: Token[], pos: number, end: number): RelRes {
 
   if (k === "LPAREN") return parseParenthesized(toks, pos, end);
 
-  return { tag: "err", message: "Expected table name or '(' at position " + `${posAt(toks, pos, end)}` + ", got '" + textAt(toks, pos) + "'", pos: posAt(toks, pos, end) };
+  return { tag: "err", message: "Expected a relation (a table name or '(') at position " + `${posAt(toks, pos, end)}` + ", but got " + describe(toks, pos), pos: posAt(toks, pos, end) };
 }
 
 /**
@@ -528,11 +500,12 @@ function parseRelationRename(toks: Token[], pos: number, end: number): RelRename
   const name = textAt(toks, p);
   const q = p + 1;
   if (kindAt(toks, q) === "ARROW" || kindAt(toks, q) === "DOT") return { tag: "mappings" };
-  // ρ S(a, b) (R): a "(" directly after the name lists the new column names;
-  // in ρ S (R) the parenthesis, after a space, is the operand
+  // ρ S(a, b) (R): a "(" directly after the name lists the new column names,
+  // unless (outside brackets) no operand follows the list: then, as in ρ S (R)
+  // and ρ S(R), the parenthesis is the operand's
   let columns: string[] | undefined = undefined;
   let r = q;
-  if (isCallParen(toks, q)) {
+  if (isCallParen(toks, q) && (bracketed || listViable(toks, q, end))) {
     const names = parseParenNames(toks, q, end);
     if (names.tag === "err") return { tag: "err", message: names.message, pos: names.pos };
     columns = names.names;
@@ -577,7 +550,7 @@ function parseSubscriptCond(toks: Token[], pos: number, end: number): CondRes {
   const c = parseCondBeforeOperand(toks, pos, end);
   if (c.tag === "ok") return c;
   // Not splittable at an operand: parse plainly for a precise error
-  return parseOr(toks, pos, end);
+  return parseOr(toks, pos, end, true);
 }
 
 /** Join condition of ⟕ ⟖ ⟗: bracketed or implicit */
@@ -595,7 +568,7 @@ function parseBracketed(toks: Token[], pos: number, end: number): CondRes {
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
   //@ decreases (toks.length - pos) * 32 + 20
   if (kindAt(toks, pos) !== "LBRACKET") return { tag: "err", message: expectedErr(toks, pos, "LBRACKET", end), pos: posAt(toks, pos, end) };
-  const c = parseOr(toks, pos + 1, end);
+  const c = parseOr(toks, pos + 1, end, false);
   if (c.tag === "err") return { tag: "err", message: c.message, pos: c.pos };
   if (kindAt(toks, c.pos) !== "RBRACKET") return { tag: "err", message: expectedErr(toks, c.pos, "RBRACKET", end), pos: posAt(toks, c.pos, end) };
   return { tag: "ok", cond: c.cond, pos: c.pos + 1 };
@@ -604,16 +577,16 @@ function parseBracketed(toks: Token[], pos: number, end: number): CondRes {
 /**
  * A condition directly followed by an operand, as in the implicit subscripts
  * `⋈ R.a = S.a S` or `σ (a > 1 or b = 2) (R)`; err if the tokens are not one.
- * `name(` is always a function call (σ YEAR(d) = 2024 (R)): an operand after a
- * name needs a space before its parenthesis (σ a = b (R)).
+ * `name(` is a function call (σ YEAR(d) = 2024 (R)) when the condition can go
+ * on after it; otherwise the parenthesis is the operand's (σ a = b(R)).
  */
 function parseCondBeforeOperand(toks: Token[], pos: number, end: number): CondRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
   //@ decreases (toks.length - pos) * 32 + 20
-  const c = parseOr(toks, pos, end);
-  if (c.tag === "ok" && startsOperand(toks, c.pos)) return c;
+  const c = parseOr(toks, pos, end, true);
+  if (c.tag === "ok" && (startsOperand(toks, c.pos) || isCallParen(toks, c.pos)) && condParenOK(toks, c.pos, end)) return c;
   return { tag: "err", message: "no condition before an operand", pos: posAt(toks, pos, end) };
 }
 
@@ -696,26 +669,26 @@ function parseSubscriptGroup(toks: Token[], pos: number, end: number): GroupRes 
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
   if (kindAt(toks, pos) === "LBRACKET") {
-    const g = parseGroupSpec(toks, pos + 1, end);
+    const g = parseGroupSpec(toks, pos + 1, end, false);
     if (g.tag === "err") return { tag: "err", message: g.message, pos: g.pos };
     if (kindAt(toks, g.pos) !== "RBRACKET") return { tag: "err", message: expectedErr(toks, g.pos, "RBRACKET", end), pos: posAt(toks, g.pos, end) };
     return { tag: "ok", groupBy: g.groupBy, aggs: g.aggs, pos: g.pos + 1 };
   }
-  return parseGroupSpec(toks, pos, end);
+  return parseGroupSpec(toks, pos, end, true);
 }
 
 /**
  * grouping = columns [ [";" | ","] aggregates ] | [";"] aggregates.
- * A name with "(" directly after it is an aggregate, any other a grouping column.
+ * A name where aggStart says so begins the aggregates, any other is a grouping column.
  */
-function parseGroupSpec(toks: Token[], pos: number, end: number): GroupRes {
+function parseGroupSpec(toks: Token[], pos: number, end: number, top: boolean): GroupRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
   let groupBy: ColumnRef[] = [];
   let p = pos;
-  if (kindAt(toks, p) === "IDENTIFIER" && !isCallParen(toks, p + 1)) {
-    const g = parseGroupColumns(toks, p, end);
+  if (kindAt(toks, p) === "IDENTIFIER" && !aggStart(toks, p, end, top)) {
+    const g = parseGroupColumns(toks, p, end, top);
     if (g.tag === "err") return { tag: "err", message: g.message, pos: g.pos };
     groupBy = g.cols;
     p = g.pos;
@@ -728,7 +701,7 @@ function parseGroupSpec(toks: Token[], pos: number, end: number): GroupRes {
     separated = true;
     p = p + 1;
   }
-  if (groupBy.length > 0 && !separated && !(kindAt(toks, p) === "IDENTIFIER" && isCallParen(toks, p + 1))) {
+  if (groupBy.length > 0 && !separated && !aggStart(toks, p, end, top)) {
     return { tag: "ok", groupBy: groupBy, aggs: [], pos: p };
   }
   const aggs = parseAggregates(toks, p, end);
@@ -737,7 +710,7 @@ function parseGroupSpec(toks: Token[], pos: number, end: number): GroupRes {
 }
 
 /** γ's grouping columns: they end before a "," that begins an aggregate (COUNT(x)) */
-function parseGroupColumns(toks: Token[], pos: number, end: number): ColsRes {
+function parseGroupColumns(toks: Token[], pos: number, end: number, top: boolean): ColsRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
@@ -752,7 +725,7 @@ function parseGroupColumns(toks: Token[], pos: number, end: number): ColsRes {
     if (c.tag === "err") return { tag: "err", message: c.message, pos: c.pos };
     cols.push(c.col);
     p = c.pos;
-    if (!(kindAt(toks, p) === "COMMA" && kindAt(toks, p + 1) === "IDENTIFIER" && !isCallParen(toks, p + 2))) break;
+    if (!(kindAt(toks, p) === "COMMA" && kindAt(toks, p + 1) === "IDENTIFIER" && !aggStart(toks, p + 1, end, top))) break;
     p = p + 1;
   }
   return { tag: "ok", cols: cols, pos: p };
@@ -852,19 +825,23 @@ function parseColumnList(toks: Token[], pos: number, end: number): ColsRes {
 
 // ─── Conditions ─────────────────────────────────────────────────────────────
 
-function parseOr(toks: Token[], pos: number, end: number): CondRes {
+/**
+ * Conditions. `top`: at the top level of a subscript written without brackets,
+ * where the operand follows the condition (see parseValue).
+ */
+function parseOr(toks: Token[], pos: number, end: number, top: boolean): CondRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
   //@ decreases (toks.length - pos) * 32 + 19
-  const first = parseAnd(toks, pos, end);
+  const first = parseAnd(toks, pos, end, top);
   if (first.tag === "err") return { tag: "err", message: first.message, pos: first.pos };
   let left = first.cond;
   let p = first.pos;
   while (kindAt(toks, p) === "OR") {
     //@ invariant pos < p && p <= toks.length
     //@ decreases toks.length - p
-    const r = parseAnd(toks, p + 1, end);
+    const r = parseAnd(toks, p + 1, end, top);
     if (r.tag === "err") return { tag: "err", message: r.message, pos: r.pos };
     left = { type: "or", left: left, right: r.cond };
     p = r.pos;
@@ -872,19 +849,19 @@ function parseOr(toks: Token[], pos: number, end: number): CondRes {
   return { tag: "ok", cond: left, pos: p };
 }
 
-function parseAnd(toks: Token[], pos: number, end: number): CondRes {
+function parseAnd(toks: Token[], pos: number, end: number, top: boolean): CondRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
   //@ decreases (toks.length - pos) * 32 + 18
-  const first = parseNot(toks, pos, end);
+  const first = parseNot(toks, pos, end, top);
   if (first.tag === "err") return { tag: "err", message: first.message, pos: first.pos };
   let left = first.cond;
   let p = first.pos;
   while (kindAt(toks, p) === "AND") {
     //@ invariant pos < p && p <= toks.length
     //@ decreases toks.length - p
-    const r = parseNot(toks, p + 1, end);
+    const r = parseNot(toks, p + 1, end, top);
     if (r.tag === "err") return { tag: "err", message: r.message, pos: r.pos };
     left = { type: "and", left: left, right: r.cond };
     p = r.pos;
@@ -892,17 +869,17 @@ function parseAnd(toks: Token[], pos: number, end: number): CondRes {
   return { tag: "ok", cond: left, pos: p };
 }
 
-function parseNot(toks: Token[], pos: number, end: number): CondRes {
+function parseNot(toks: Token[], pos: number, end: number, top: boolean): CondRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
   //@ decreases (toks.length - pos) * 32 + 17
   if (kindAt(toks, pos) === "NOT") {
-    const r = parseNot(toks, pos + 1, end);
+    const r = parseNot(toks, pos + 1, end, top);
     if (r.tag === "err") return { tag: "err", message: r.message, pos: r.pos };
     return { tag: "ok", cond: { type: "not", operand: r.cond }, pos: r.pos };
   }
-  return parseComparison(toks, pos, end);
+  return parseComparison(toks, pos, end, top);
 }
 
 function comparator(k: TokKind): string {
@@ -916,29 +893,34 @@ function comparator(k: TokKind): string {
   return "";
 }
 
-function parseComparison(toks: Token[], pos: number, end: number): CondRes {
+function parseComparison(toks: Token[], pos: number, end: number, top: boolean): CondRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
   //@ decreases (toks.length - pos) * 32 + 16
   if (kindAt(toks, pos) === "LPAREN") {
-    const c = parseOr(toks, pos + 1, end);
+    const c = parseOr(toks, pos + 1, end, false);
     if (c.tag === "err") return { tag: "err", message: c.message, pos: c.pos };
     if (kindAt(toks, c.pos) !== "RPAREN") return { tag: "err", message: expectedErr(toks, c.pos, "RPAREN", end), pos: posAt(toks, c.pos, end) };
     return { tag: "ok", cond: c.cond, pos: c.pos + 1 };
   }
-  const left = parseValue(toks, pos, end);
+  const left = parseValue(toks, pos, end, top);
   if (left.tag === "err") return { tag: "err", message: left.message, pos: left.pos };
   const op = comparator(kindAt(toks, left.pos));
   if (op === "") {
-    return { tag: "err", message: "Expected comparison operator at position " + `${posAt(toks, left.pos, end)}` + ", got '" + textAt(toks, left.pos) + "'", pos: posAt(toks, left.pos, end) };
+    return { tag: "err", message: "Expected a comparison (=, <>, <, >, <=, >=) at position " + `${posAt(toks, left.pos, end)}` + ", but got " + describe(toks, left.pos), pos: posAt(toks, left.pos, end) };
   }
-  const right = parseValue(toks, left.pos + 1, end);
+  const right = parseValue(toks, left.pos + 1, end, top);
   if (right.tag === "err") return { tag: "err", message: right.message, pos: right.pos };
   return { tag: "ok", cond: { type: "comparison", left: left.value, op: op, right: right.value }, pos: right.pos };
 }
 
-function parseValue(toks: Token[], pos: number, end: number): ValRes {
+/**
+ * A value. `name(` is a function call; at the top level of a subscript (top),
+ * only when the condition can go on after it (callFollows): otherwise the name
+ * is a column and the "(" starts the operand (σ a = b(R) is σ a = b (R)).
+ */
+function parseValue(toks: Token[], pos: number, end: number, top: boolean): ValRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
@@ -947,35 +929,47 @@ function parseValue(toks: Token[], pos: number, end: number): ValRes {
   if (k === "STRING") return { tag: "ok", value: { type: "string", value: textAt(toks, pos) }, pos: pos + 1 };
   if (k === "NUMBER") return { tag: "ok", value: { type: "number", value: textAt(toks, pos) }, pos: pos + 1 };
   if (k !== "IDENTIFIER") {
-    return { tag: "err", message: "Expected value expression at position " + `${posAt(toks, pos, end)}` + ", got '" + textAt(toks, pos) + "'", pos: posAt(toks, pos, end) };
+    return { tag: "err", message: "Expected a value (a column, number, string or function call) at position " + `${posAt(toks, pos, end)}` + ", but got " + describe(toks, pos), pos: posAt(toks, pos, end) };
   }
   const name = textAt(toks, pos);
-  // NAME(args), with the parenthesis directly after the name. `σ a = b (R)`
-  // (space before the parenthesis) is a condition followed by its operand.
-  if (pos + 1 < toks.length && toks[pos + 1].kind === "LPAREN" && toks[pos + 1].pos === toks[pos].end) {
-    const args: ValueExpr[] = [];
-    let p = pos + 2;
-    if (kindAt(toks, p) !== "RPAREN") {
-      // eslint-disable-next-line no-constant-condition
-      while (true) {
-        //@ invariant pos + 2 <= p && p <= toks.length
-        //@ decreases toks.length - p
-        const a = parseValue(toks, p, end);
-        if (a.tag === "err") return { tag: "err", message: a.message, pos: a.pos };
-        args.push(a.value);
-        p = a.pos;
-        if (kindAt(toks, p) !== "COMMA") break;
-        p = p + 1;
-      }
-    }
-    if (kindAt(toks, p) !== "RPAREN") return { tag: "err", message: expectedErr(toks, p, "RPAREN", end), pos: posAt(toks, p, end) };
-    return { tag: "ok", value: { type: "functionCall", name: name, args: args }, pos: p + 1 };
+  if (isCallParen(toks, pos + 1)) {
+    const c = parseCall(toks, pos, end);
+    if (!top) return c;
+    if (c.tag === "ok" && callFollows(toks, c.pos)) return c;
+    return { tag: "ok", value: { type: "columnRef", ref: { column: name } }, pos: pos + 1 };
   }
   if (kindAt(toks, pos + 1) === "DOT") {
     if (kindAt(toks, pos + 2) !== "IDENTIFIER") return { tag: "err", message: expectedErr(toks, pos + 2, "IDENTIFIER", end), pos: posAt(toks, pos + 2, end) };
     return { tag: "ok", value: { type: "columnRef", ref: { table: name, column: textAt(toks, pos + 2) } }, pos: pos + 3 };
   }
   return { tag: "ok", value: { type: "columnRef", ref: { column: name } }, pos: pos + 1 };
+}
+
+/** NAME(args), with the "(" directly after the name */
+function parseCall(toks: Token[], pos: number, end: number): ValRes {
+  //@ verify
+  //@ requires 0 <= pos && pos <= toks.length
+  //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
+  //@ decreases (toks.length - pos) * 32 + 14
+  if (!isCallParen(toks, pos + 1)) return { tag: "err", message: expectedErr(toks, pos + 1, "LPAREN", end), pos: posAt(toks, pos + 1, end) };
+  const name = textAt(toks, pos);
+  const args: ValueExpr[] = [];
+  let p = pos + 2;
+  if (kindAt(toks, p) !== "RPAREN") {
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      //@ invariant pos + 2 <= p && p <= toks.length
+      //@ decreases toks.length - p
+      const a = parseValue(toks, p, end, false);
+      if (a.tag === "err") return { tag: "err", message: a.message, pos: a.pos };
+      args.push(a.value);
+      p = a.pos;
+      if (kindAt(toks, p) !== "COMMA") break;
+      p = p + 1;
+    }
+  }
+  if (kindAt(toks, p) !== "RPAREN") return { tag: "err", message: expectedErr(toks, p, "RPAREN", end), pos: posAt(toks, p, end) };
+  return { tag: "ok", value: { type: "functionCall", name: name, args: args }, pos: p + 1 };
 }
 
 // ─── Words ──────────────────────────────────────────────────────────────────
@@ -996,4 +990,86 @@ function asciiUpper(s: string): string {
     i = i + 1;
   }
   return out;
+}
+
+// ─── Reading a "(" directly after a name ───────────────────────────────────
+
+/** Whether token p can begin an operand, a "(" directly after a name included */
+function startsOperandAny(toks: Token[], p: number): boolean {
+  //@ verify
+  //@ requires 0 <= p
+  return startsOperand(toks, p) || kindAt(toks, p) === "LPAREN";
+}
+
+/** What may follow a call in a subscript condition: a comparator, and, or, or the operand */
+function callFollows(toks: Token[], p: number): boolean {
+  //@ verify
+  //@ requires 0 <= p
+  const k = kindAt(toks, p);
+  return comparator(k) !== "" || k === "AND" || k === "OR" || startsOperandAny(toks, p);
+}
+
+/**
+ * Whether `name(…)` at i reads as a function call that the condition can go on
+ * from. When it does not, the "(" is the operand's (σ a = b(R) is σ a = b (R)).
+ */
+function callViable(toks: Token[], i: number, end: number): boolean {
+  //@ verify
+  //@ requires 0 <= i
+  if (!isCallParen(toks, i + 1)) return false;
+  const c = parseCall(toks, i, end);
+  if (c.tag === "err") return false;
+  return callFollows(toks, c.pos);
+}
+
+/** Whether `(a, b)` at k reads as ρ's column list, followed by the operand */
+function listViable(toks: Token[], k: number, end: number): boolean {
+  //@ verify
+  //@ requires 0 <= k
+  if (k > toks.length) return false;
+  const names = parseParenNames(toks, k, end);
+  if (names.tag === "err") return false;
+  return startsOperandAny(toks, names.pos);
+}
+
+/** Whether aggregates start at i (COUNT(x), …), followed by the operand */
+function aggViable(toks: Token[], i: number, end: number): boolean {
+  //@ verify
+  //@ requires 0 <= i
+  if (i > toks.length) return false;
+  const a = parseAggregates(toks, i, end);
+  if (a.tag === "err") return false;
+  return startsOperandAny(toks, a.pos);
+}
+
+/** After a condition: an operand may start with a "(" directly after a name only if the name is no call */
+function condParenOK(toks: Token[], k: number, end: number): boolean {
+  //@ verify
+  //@ requires 0 <= k
+  return !isCallParen(toks, k) || !callViable(toks, k - 1, end);
+}
+
+/** After a renaming: … only if the parenthesis is no column list */
+function renameParenOK(toks: Token[], k: number, end: number): boolean {
+  //@ verify
+  //@ requires 0 <= k
+  return !isCallParen(toks, k) || !listViable(toks, k, end);
+}
+
+/** After a grouping: … only if the name begins no aggregates */
+function groupParenOK(toks: Token[], k: number, end: number): boolean {
+  //@ verify
+  //@ requires 0 <= k
+  return !isCallParen(toks, k) || !aggViable(toks, k - 1, end);
+}
+
+/**
+ * Whether the name at p begins an aggregate (COUNT(x)): it has a "(" directly
+ * after it and, outside brackets (top), the aggregates are followed by the operand.
+ * Otherwise it is a grouping column (γ city(R) is γ city (R)).
+ */
+function aggStart(toks: Token[], p: number, end: number, top: boolean): boolean {
+  //@ verify
+  //@ requires 0 <= p
+  return kindAt(toks, p) === "IDENTIFIER" && isCallParen(toks, p + 1) && (!top || aggViable(toks, p, end));
 }

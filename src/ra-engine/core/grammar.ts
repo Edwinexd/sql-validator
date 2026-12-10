@@ -186,8 +186,8 @@ const TOKEN_TERMINAL: Record<string, string> = {
   NUMBER: "NUMBER", STRING: "STRING",
 };
 
-/** The grammar terminal of every token (the end-of-input token dropped). */
-export function terminalsOf(tokens: Token[]): string[] {
+/** The grammar terminal of every token (the end-of-input token dropped), "(" after a name as CALL_LPAREN. */
+function baseTerminalsOf(tokens: Token[]): string[] {
   const out: string[] = [];
   tokens.forEach((tok, k) => {
     if (tok.kind === "EOF") return;
@@ -204,6 +204,58 @@ export function terminalsOf(tokens: Token[]): string[] {
     const terminal = TOKEN_TERMINAL[tok.kind];
     if (!terminal) throw new Error(`No grammar terminal for token ${tok.kind}`);
     out.push(terminal);
+  });
+  return out;
+}
+
+const COMPARATORS = new Set(["=", "<>", "<", ">", "<=", ">="]);
+const UNARY_SYMBOLS = new Set(["σ", "π", "ρ", "γ", "τ", "δ"]);
+const subRecognizers = new WeakMap<Grammar, Map<string, Recognizer>>();
+
+/** A recognizer for one nonterminal of the grammar */
+function recognizerFor(g: Grammar, start: string): Recognizer {
+  let byStart = subRecognizers.get(g);
+  if (!byStart) { byStart = new Map(); subRecognizers.set(g, byStart); }
+  let rec = byStart.get(start);
+  if (!rec) { rec = new Recognizer({ ...g, start }); byStart.set(start, rec); }
+  return rec;
+}
+
+/**
+ * The terminal classes of every token: one class each, except that a
+ * CALL_LPAREN is also a COND_LPAREN, LIST_LPAREN or AGG_LPAREN where the
+ * grammar's token-class definitions say so. Those are decided here from the
+ * grammar's own rules for values and aggregates (with g), not by the parser.
+ */
+export function terminalsOf(tokens: Token[], g?: Grammar): string[][] {
+  const base = baseTerminalsOf(tokens);
+  const out = base.map(t => [t]);
+  if (!g) return out;
+  const n = base.length;
+  const isOpen = (k: number) => base[k] === "(" || base[k] === "CALL_LPAREN";
+  /** After "( IDENT { , IDENT } )" starting at k, or -1 */
+  const namesEnd = (k: number): number => {
+    if (!isOpen(k) || base[k + 1] !== "IDENT") return -1;
+    let m = k + 2;
+    while (base[m] === "," && base[m + 1] === "IDENT") m += 2;
+    return base[m] === ")" ? m + 1 : -1;
+  };
+  const assignStart = (k: number) =>
+    base[k] === "IDENT" && (base[k + 1] === "←" || (namesEnd(k + 1) >= 0 && base[namesEnd(k + 1)] === "←"));
+  const startsOperand = (m: number) =>
+    m < n && ((base[m] === "IDENT" && !assignStart(m)) || isOpen(m) || UNARY_SYMBOLS.has(base[m]));
+  const value = recognizerFor(g, "value");
+  const aggregates = recognizerFor(g, "aggregates");
+  base.forEach((t, k) => {
+    if (t !== "CALL_LPAREN") return;
+    const i = k - 1;
+    const callViable = value.prefixEnds(base, i).some(m =>
+      m > k && (COMPARATORS.has(base[m]) || base[m] === "and" || base[m] === "or" || startsOperand(m)));
+    const listViable = namesEnd(k) >= 0 && startsOperand(namesEnd(k));
+    const aggViable = aggregates.prefixEnds(base, i).some(m => startsOperand(m));
+    if (!callViable) out[k].push("COND_LPAREN");
+    if (!listViable) out[k].push("LIST_LPAREN");
+    if (!aggViable) out[k].push("AGG_LPAREN");
   });
   return out;
 }
@@ -240,7 +292,18 @@ export class Recognizer {
   }
 
   /** Whether the grammar derives exactly this terminal sequence from its start symbol. */
-  accepts(input: string[]): boolean {
+  accepts(input: (string | string[])[]): boolean {
+    return this.run(input, 0).includes(input.length);
+  }
+
+  /** Every m such that the start symbol derives input[from..m) */
+  prefixEnds(input: (string | string[])[], from: number): number[] {
+    return this.run(input, from);
+  }
+
+  /** Earley from position `from`: the positions where a derivation of the start symbol ends */
+  private run(input: (string | string[])[], from: number): number[] {
+    input = input.slice(from);
     const { productions } = this.g;
     // An item is (production, dot, origin), encoded as a string key per set.
     type Item = { prod: number; dot: number; origin: number };
@@ -266,7 +329,7 @@ export class Recognizer {
             // Predict; a nullable symbol may also be skipped (Aycock–Horspool)
             for (const prod of this.byLhs.get(next)!) add(k, { prod, dot: 0, origin: k });
             if (this.nullable.has(next)) add(k, { ...item, dot: item.dot + 1 });
-          } else if (k < input.length && input[k] === next) {
+          } else if (k < input.length && (Array.isArray(input[k]) ? (input[k] as string[]).includes(next) : input[k] === next)) {
             add(k + 1, { ...item, dot: item.dot + 1 });
           }
         } else {
@@ -281,10 +344,13 @@ export class Recognizer {
         }
       }
     }
-    return sets[input.length].some(item =>
-      item.origin === 0 && productions[item.prod].lhs === this.g.start &&
-      item.dot === productions[item.prod].rhs.length
-    );
+    const ends: number[] = [];
+    sets.forEach((set, k) => {
+      if (set.some(item => item.origin === 0 && productions[item.prod].lhs === this.g.start && item.dot === productions[item.prod].rhs.length)) {
+        ends.push(from + k);
+      }
+    });
+    return ends;
   }
 }
 
@@ -375,13 +441,16 @@ export const SPELLINGS: Record<string, string[]> = {
   STRING: ["'x'", "'Solna'", "'gamla stan'", "'a\\'b'"],
 };
 
+/** The token classes of a "(" after a name that a subscript cannot use */
+export const FREE_PARENS = new Set(["COND_LPAREN", "LIST_LPAREN", "AGG_LPAREN"]);
+
 /** A token as text, and whether it is written directly after the previous one. */
 export interface Piece { text: string; glued: boolean }
 
 /** Render terminals as source text pieces, with a random spelling for each. */
 export function renderTerminals(terminals: string[], random: () => number): Piece[] {
   return terminals.map(t => {
-    if (t === "CALL_LPAREN") return { text: "(", glued: true };
+    if (FREE_PARENS.has(t) || t === "CALL_LPAREN") return { text: "(", glued: true };
     const options = SPELLINGS[t];
     if (!options) throw new Error(`No spelling for terminal '${t}'`);
     return { text: options[Math.floor(random() * options.length)], glued: false };

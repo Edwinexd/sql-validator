@@ -45,8 +45,12 @@ spans: `GExpr(t, i, j, e)` says tokens `[i, j)` derive expression `e`.
 grammar is unambiguous: every program has one tree. The rules that make it so:
 
 - A `(` right after a name in a condition, ρ or γ subscript (no space) belongs
-  to the name, as a function call or a list of names. After a space it starts
-  the operand.
+  to the name, as a function call, a list of names or aggregates, when the
+  subscript can go on from that reading: after a call, a comparator, `and`,
+  `or` or an operand; after a list or aggregates, an operand. Otherwise it
+  starts the operand: `σ a = b(R)` is `σ a = b (R)`, `ρ S(R)` is `ρ S (R)`,
+  `γ city(R)` is `γ city (R)`. In brackets and parentheses it always belongs to
+  the name. (`CallViable`, `ListViable`, `AggViable` in `parser.spec.dfy`.)
 - A statement that starts with `γ` or `(` needs a `;` before it, or it would
   continue the statement before.
 - `as`, `asc` and `desc` are reserved words.
