@@ -15,7 +15,7 @@ ghost predicate Chain(t: seq<Token>, s: int, asg: seq<Assignment>, p: int)
                    GAssignment(t, q, j, asg[|asg| - 1]) && GSemis(t, j, p)))
 }
 
-lemma {:isolate_assertions} ChainStatements(t: seq<Token>, s: int, asg: seq<Assignment>, p: int, rest: seq<Assignment>, res: RANode)
+lemma {:fuel GAssignment, 0, 0} {:fuel GExpr, 0, 0} {:fuel GStatements, 0, 0} ChainStatements(t: seq<Token>, s: int, asg: seq<Assignment>, p: int, rest: seq<Assignment>, res: RANode)
   requires Chain(t, s, asg, p) && p < |t| && !K(t, p, TokKind.SEMICOLON) && GStatements(t, p, rest, res)
   requires |asg| > 0 && !K(t, p - 1, TokKind.SEMICOLON) ==> !K(t, p, TokKind.GAMMA) && !K(t, p, TokKind.LPAREN)
   ensures GStatements(t, s, asg + rest, res)
@@ -26,16 +26,31 @@ lemma {:isolate_assertions} ChainStatements(t: seq<Token>, s: int, asg: seq<Assi
       GAssignment(t, q, j, asg[|asg| - 1]) && GSemis(t, j, p);
     var rest' := [asg[|asg| - 1]] + rest;
     assert rest'[1..] == rest && rest'[0] == asg[|asg| - 1];
-    assert K(t, q, TokKind.IDENTIFIER);
-    assert q < j <= p <= |t| && GAssignment(t, q, j, rest'[0]) && GSemis(t, j, p) &&
-           p < |t| && !K(t, p, TokKind.SEMICOLON) && (!K(t, p - 1, TokKind.SEMICOLON) ==> !K(t, p, TokKind.GAMMA) && !K(t, p, TokKind.LPAREN)) &&
-           GStatements(t, p, rest'[1..], res);
-    assert GStatements(t, q, rest', res);
+    AssignmentStart(t, q, j, asg[|asg| - 1]);
+    StatementsCons(t, q, j, p, asg[|asg| - 1], rest, res);
+    assert rest' == [asg[|asg| - 1]] + rest;
     ChainStatements(t, s, asg[..|asg| - 1], q, rest', res);
     assert asg[..|asg| - 1] + rest' == asg + rest;
   } else {
     assert asg + rest == rest;
   }
+}
+
+/** One more statement in front: an assignment, its ";"s, then the rest */
+lemma {:fuel GAssignment, 0, 0} {:fuel GExpr, 0, 0} StatementsCons(t: seq<Token>, q: int, j: int, p: int, a: Assignment, rest: seq<Assignment>, res: RANode)
+  requires q < j <= p < |t| && GAssignment(t, q, j, a) && GSemis(t, j, p) && !K(t, p, TokKind.SEMICOLON)
+  requires !K(t, p - 1, TokKind.SEMICOLON) ==> !K(t, p, TokKind.GAMMA) && !K(t, p, TokKind.LPAREN)
+  requires GStatements(t, p, rest, res)
+  ensures GStatements(t, q, [a] + rest, res)
+{
+  var l := [a] + rest;
+  assert l[0] == a && l[1..] == rest;
+}
+
+lemma AssignmentStart(t: seq<Token>, i: int, j: int, a: Assignment)
+  requires GAssignment(t, i, j, a)
+  ensures K(t, i, TokKind.IDENTIFIER)
+{
 }
 
 lemma ChainEnd(t: seq<Token>, s: int, asg: seq<Assignment>)

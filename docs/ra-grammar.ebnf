@@ -80,31 +80,36 @@ assignment  = IDENT , [ lparen , IDENT , { "," , IDENT } , ")" ] , "←" , expre
 
 expression   = intersection , { ( "∪" | "−" ) , intersection } ;
 intersection = join , { "∩" , join } ;
-join         = unary , { join_op , unary } ;
+join         = unary , { join_tail } ;
 
 (* The same, not starting with γ or "(" (a statement directly after another) *)
 expression_next   = intersection_next , { ( "∪" | "−" ) , intersection } ;
 intersection_next = join_next , { "∩" , join } ;
-join_next         = unary_next , { join_op , unary } ;
+join_next         = unary_next , { join_tail } ;
 
 (* ⋈ with no condition is the natural join. A condition after ⋈, ⟕, ⟖ or ⟗
    may be written in brackets or plainly (lecture notation):
    R ⋈ R.a = S.a S. *)
-join_op = "×" | "*" | "÷" | "⋉" | "⋊" | "▷"
-        | "⋈" , [ subscript_condition ]
-        | ( "⟕" | "⟖" | "⟗" ) , subscript_condition ;
+join_tail = ( "×" | "*" | "÷" | "⋉" | "⋊" | "▷" | "⋈" ) , unary
+          | ( "⋈" | "⟕" | "⟖" | "⟗" ) , subscript_condition , operand ;
 
 (* Every subscript can be written in brackets, σ[a = 1](R), or plainly,
-   σ a = 1 (R): the subscript ends where the operand starts. *)
-unary = "γ" , ( "[" , grouping , "]" | grouping ) , unary
+   σ a = 1 (R): the subscript ends where the operand starts. After a
+   condition, a renaming or a grouping, a "(" written directly after a name
+   belongs to the subscript (a call, ρ S(a), γ COUNT(x)): the operand is an
+   "operand", whose parenthesis is never a CALL_LPAREN. *)
+unary = "γ" , ( "[" , grouping , "]" | grouping ) , operand
       | lparen , expression , ")"
       | unary_next ;
-unary_next = "σ" , subscript_condition , unary
+operand = "γ" , ( "[" , grouping , "]" | grouping ) , operand
+        | "(" , expression , ")"
+        | unary_next ;
+unary_next = "σ" , subscript_condition , operand
            | "π" , ( "[" , columns , "]" | columns ) , unary
-           | "ρ" , ( "[" , renaming , "]" | renaming ) , unary
+           | "ρ" , ( "[" , renaming , "]" | renaming ) , operand
            | "τ" , ( "[" , sorting , "]" | sorting ) , unary
            | "δ" , unary
-           | columns , "γ" , ( "[" , aggregates , "]" | aggregates ) , unary
+           | columns , "γ" , ( "[" , aggregates , "]" | aggregates ) , operand
            | IDENT ;
 
 subscript_condition = "[" , condition , "]" | condition ;

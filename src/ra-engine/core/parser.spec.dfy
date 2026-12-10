@@ -253,6 +253,8 @@ ghost predicate GSubSorting(t: seq<Token>, i: int, j: int, ss: seq<SortColumn>)
  * unary = "σ" , subscript_condition , unary | "π" … | "ρ" … | "γ" … | "τ" … | "δ" , unary
  *       | columns , "γ" , ( "[" , aggregates , "]" | aggregates ) , unary
  *       | IDENT | lparen , expression , ")"
+ * After a condition, a renaming or a grouping, the operand may not start with a
+ * "(" written directly after a name (CALL_LPAREN): that "(" belongs to the subscript.
  */
 ghost predicate GUnary(t: seq<Token>, i: int, j: int, n: RANode)
   decreases j - i, 0
@@ -261,15 +263,15 @@ ghost predicate GUnary(t: seq<Token>, i: int, j: int, n: RANode)
   match n
   case table(name) => K(t, i, TokKind.IDENTIFIER) && j == i + 1 && name == W(t, i) && !AssignStart(t, i)
   case selection(c, r) =>
-    K(t, i, TokKind.SIGMA) && exists k :: i + 1 < k < j && GSubCond(t, i + 1, k, c) && GUnary(t, k, j, r)
+    K(t, i, TokKind.SIGMA) && exists k :: i + 1 < k < j && GSubCond(t, i + 1, k, c) && GUnary(t, k, j, r) && !CallParen(t, k)
   case projection(cs, r) =>
     K(t, i, TokKind.PI) && exists k :: i + 1 < k < j && GSubColumns(t, i + 1, k, cs) && GUnary(t, k, j, r)
   case rename(maps, r, rel, names) =>
-    K(t, i, TokKind.RHO) && exists k :: i + 1 < k < j && GSubRenaming(t, i + 1, k, maps, rel, names) && GUnary(t, k, j, r)
+    K(t, i, TokKind.RHO) && exists k :: i + 1 < k < j && GSubRenaming(t, i + 1, k, maps, rel, names) && GUnary(t, k, j, r) && !CallParen(t, k)
   case group(keys, aggs, r) =>
-    (K(t, i, TokKind.GAMMA) && exists k :: i + 1 < k < j && GSubGrouping(t, i + 1, k, keys, aggs) && GUnary(t, k, j, r)) ||
+    (K(t, i, TokKind.GAMMA) && exists k :: i + 1 < k < j && GSubGrouping(t, i + 1, k, keys, aggs) && GUnary(t, k, j, r) && !CallParen(t, k)) ||
     (exists k, m :: i < k && k + 1 < m < j && GColumns(t, i, k, keys) && K(t, k, TokKind.GAMMA) &&
-       GSubAggregates(t, k + 1, m, aggs) && GUnary(t, m, j, r))
+       GSubAggregates(t, k + 1, m, aggs) && GUnary(t, m, j, r) && !CallParen(t, m))
   case sort(ss, r) =>
     K(t, i, TokKind.TAU) && exists k :: i + 1 < k < j && GSubSorting(t, i + 1, k, ss) && GUnary(t, k, j, r)
   case distinct(r) => K(t, i, TokKind.DELTA) && i + 1 < j && GUnary(t, i + 1, j, r)
@@ -305,7 +307,7 @@ ghost predicate GJoin(t: seq<Token>, i: int, j: int, n: RANode)
    exists k :: i < k < j - 1 && GJoin(t, i, k, n.left) && PlainJoinOp(t, k, n) && GUnary(t, k + 1, j, n.right)) ||
   ((n.thetaJoin? || n.leftJoin? || n.rightJoin? || n.fullJoin?) &&
    exists k, m :: i < k && k + 1 < m < j && GJoin(t, i, k, n.left) && CondJoinOp(t, k, n) &&
-     GSubCond(t, k + 1, m, n.condition) && GUnary(t, m, j, n.right))
+     GSubCond(t, k + 1, m, n.condition) && GUnary(t, m, j, n.right) && !CallParen(t, m))
 }
 
 /** intersection = join , { "∩" , join } */

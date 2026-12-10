@@ -245,6 +245,12 @@ function isUnaryOp(k: TokKind): bool
   (((((k.SIGMA? || k.PI?) || k.RHO?) || k.GAMMA?) || k.TAU?) || k.DELTA?)
 }
 
+function isCallParen(toks: seq<Token>, p: int): bool
+  requires (0 <= p)
+{
+  (((((p >= 1) && (p < |toks|)) && toks[p].kind.LPAREN?) && toks[(p - 1)].kind.IDENTIFIER?) && (toks[p].pos == toks[(p - 1)].end))
+}
+
 function expectedErr(toks: seq<Token>, p: int, want: string, end: int): string
   requires (0 <= p)
 {
@@ -344,12 +350,12 @@ method startsOperand(toks: seq<Token>, p: int) returns (res: bool)
     var i_t7 := isAssignmentStart(toks, p);
     return !(i_t7);
   }
-  var i_branch2 := k.LPAREN?;
-  if !(i_branch2) {
-    var i_t8 := isUnaryOp(k);
-    i_branch2 := i_t8;
+  if k.LPAREN? {
+    var i_t8 := isCallParen(toks, p);
+    return !(i_t8);
   }
-  return i_branch2;
+  var i_t9 := isUnaryOp(k);
+  return i_t9;
 }
 
 method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
@@ -368,16 +374,16 @@ method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
     invariant (p <= |toks|)
     decreases (|toks| - p)
   {
-    var i_t9 := isAssignmentStart(toks, p);
-    if i_t9 {
-      var i_t10 := textAt(toks, p);
-      var name_2 := i_t10;
+    var i_t10 := isAssignmentStart(toks, p);
+    if i_t10 {
+      var i_t11 := textAt(toks, p);
+      var name_2 := i_t11;
       var q := (p + 1);
       var columns := None;
-      var i_t11 := kindAt(toks, q);
-      if i_t11.LPAREN? {
-        var i_t12 := parseParenNames(toks, q, end);
-        var names := i_t12;
+      var i_t12 := kindAt(toks, q);
+      if i_t12.LPAREN? {
+        var i_t13 := parseParenNames(toks, q, end);
+        var names := i_t13;
         match names {
           case err(_, _) =>
             return ProgramRes.err(names.message, names.pos);
@@ -386,14 +392,14 @@ method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
             q := names.pos;
         }
       }
-      var i_t13 := kindAt(toks, q);
-      if (!i_t13.ASSIGN?) {
-        var i_t14 := expectedErr(toks, q, "ASSIGN", end);
-        var i_t15 := posAt(toks, q, end);
-        return ProgramRes.err(i_t14, i_t15);
+      var i_t14 := kindAt(toks, q);
+      if (!i_t14.ASSIGN?) {
+        var i_t15 := expectedErr(toks, q, "ASSIGN", end);
+        var i_t16 := posAt(toks, q, end);
+        return ProgramRes.err(i_t15, i_t16);
       }
-      var i_t16 := parseUnion(toks, (q + 1), end);
-      var r_2 := i_t16;
+      var i_t17 := parseUnion(toks, (q + 1), end);
+      var r_2 := i_t17;
       match r_2 {
         case err(_, _) =>
           return ProgramRes.err(r_2.message, r_2.pos);
@@ -407,27 +413,27 @@ method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
           {
             p := (p + 1);
           }
-          var i_branch4 := (p == r_2.pos);
-          if i_branch4 {
-            var i_t17 := kindAt(toks, p);
-            var i_branch3 := i_t17.GAMMA?;
-            if !(i_branch3) {
-              var i_t18 := kindAt(toks, p);
-              i_branch3 := i_t18.LPAREN?;
+          var i_branch3 := (p == r_2.pos);
+          if i_branch3 {
+            var i_t18 := kindAt(toks, p);
+            var i_branch2 := i_t18.GAMMA?;
+            if !(i_branch2) {
+              var i_t19 := kindAt(toks, p);
+              i_branch2 := i_t19.LPAREN?;
             }
-            i_branch4 := i_branch3;
+            i_branch3 := i_branch2;
           }
-          if i_branch4 {
-            var i_t19 := textAt(toks, p);
-            var i_t20 := posAt(toks, p, end);
+          if i_branch3 {
+            var i_t20 := textAt(toks, p);
             var i_t21 := posAt(toks, p, end);
-            return ProgramRes.err((((("Write ';' before a statement that starts with '" + i_t19) + "' at position ") + ("" + IntToString(i_t20))) + " (without it, the statement would continue the one before)"), i_t21);
+            var i_t22 := posAt(toks, p, end);
+            return ProgramRes.err((((("Write ';' before a statement that starts with '" + i_t20) + "' at position ") + ("" + IntToString(i_t21))) + " (without it, the statement would continue the one before)"), i_t22);
           }
           continue;
       }
     }
-    var i_t22 := parseUnion(toks, p, end);
-    var r := i_t22;
+    var i_t23 := parseUnion(toks, p, end);
+    var r := i_t23;
     match r {
       case err(_, _) =>
         return ProgramRes.err(r.message, r.pos);
@@ -441,10 +447,10 @@ method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
           p := (p + 1);
         }
         if (p < |toks|) {
-          var i_t23 := textAt(toks, p);
-          var i_t24 := posAt(toks, p, end);
+          var i_t24 := textAt(toks, p);
           var i_t25 := posAt(toks, p, end);
-          return ProgramRes.err(((("Unexpected token '" + i_t23) + "' at position ") + ("" + IntToString(i_t24))), i_t25);
+          var i_t26 := posAt(toks, p, end);
+          return ProgramRes.err(((("Unexpected token '" + i_t24) + "' at position ") + ("" + IntToString(i_t25))), i_t26);
         }
         return ProgramRes.ok(Program(assignments, r.node));
     }
@@ -462,8 +468,8 @@ method parseUnion(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 31)
 {
-  var i_t26 := parseIntersect(toks, pos, end);
-  var first := i_t26;
+  var i_t27 := parseIntersect(toks, pos, end);
+  var first := i_t27;
   match first {
     case err(_, _) =>
       return RelRes.err(first.message, first.pos);
@@ -475,10 +481,10 @@ method parseUnion(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
         invariant (p <= |toks|)
         decreases (|toks| - p)
       {
-        var i_t27 := kindAt(toks, p);
-        var isUnion := i_t27.UNION?;
-        var i_t28 := parseIntersect(toks, (p + 1), end);
-        var r := i_t28;
+        var i_t28 := kindAt(toks, p);
+        var isUnion := i_t28.UNION?;
+        var i_t29 := parseIntersect(toks, (p + 1), end);
+        var r := i_t29;
         match r {
           case err(_, _) =>
             return RelRes.err(r.message, r.pos);
@@ -501,8 +507,8 @@ method parseIntersect(toks: seq<Token>, pos: int, end: int) returns (res: RelRes
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 30)
 {
-  var i_t29 := parseJoin(toks, pos, end);
-  var first := i_t29;
+  var i_t30 := parseJoin(toks, pos, end);
+  var first := i_t30;
   match first {
     case err(_, _) =>
       return RelRes.err(first.message, first.pos);
@@ -514,8 +520,8 @@ method parseIntersect(toks: seq<Token>, pos: int, end: int) returns (res: RelRes
         invariant (p <= |toks|)
         decreases (|toks| - p)
       {
-        var i_t30 := parseJoin(toks, (p + 1), end);
-        var r := i_t30;
+        var i_t31 := parseJoin(toks, (p + 1), end);
+        var r := i_t31;
         match r {
           case err(_, _) =>
             return RelRes.err(r.message, r.pos);
@@ -534,8 +540,8 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 29)
 {
-  var i_t31 := parseUnary(toks, pos, end);
-  var first := i_t31;
+  var i_t32 := parseUnary(toks, pos, end);
+  var first := i_t32;
   match first {
     case err(_, _) =>
       return RelRes.err(first.message, first.pos);
@@ -547,16 +553,16 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
         invariant (p <= |toks|)
         decreases (|toks| - p)
       {
-        var i_t32 := kindAt(toks, p);
-        var k := i_t32;
+        var i_t33 := kindAt(toks, p);
+        var k := i_t33;
         if (k.NATJOIN? || k.JOIN?) {
           var q := (p + 1);
           var hasCond := false;
           var cond := not(comparison(number("0"), "=", number("0")));
-          var i_t33 := kindAt(toks, q);
-          if i_t33.LBRACKET? {
-            var i_t34 := parseBracketed(toks, q, end);
-            var c := i_t34;
+          var i_t34 := kindAt(toks, q);
+          if i_t34.LBRACKET? {
+            var i_t35 := parseBracketed(toks, q, end);
+            var c := i_t35;
             match c {
               case err(_, _) =>
                 return RelRes.err(c.message, c.pos);
@@ -566,8 +572,8 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
                 q := c.pos;
             }
           } else {
-            var i_t35 := parseCondBeforeOperand(toks, q, end);
-            var c := i_t35;
+            var i_t36 := parseCondBeforeOperand(toks, q, end);
+            var c := i_t36;
             match c {
               case ok(_, _) =>
                 hasCond := true;
@@ -577,8 +583,15 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
 
             }
           }
-          var i_t36 := parseUnary(toks, q, end);
-          var r := i_t36;
+          var i_branch4: RelRes := *;
+          if hasCond {
+            var i_t37 := parseSubscriptOperand(toks, q, end);
+            i_branch4 := i_t37;
+          } else {
+            var i_t38 := parseUnary(toks, q, end);
+            i_branch4 := i_t38;
+          }
+          var r := i_branch4;
           match r {
             case err(_, _) =>
               return RelRes.err(r.message, r.pos);
@@ -591,14 +604,14 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
               p := r.pos;
           }
         } else if ((k.LEFTJOIN? || k.RIGHTJOIN?) || k.FULLJOIN?) {
-          var i_t37 := parseRequiredCond(toks, (p + 1), end);
-          var c := i_t37;
+          var i_t39 := parseRequiredCond(toks, (p + 1), end);
+          var c := i_t39;
           match c {
             case err(_, _) =>
               return RelRes.err(c.message, c.pos);
             case ok(_, _) =>
-              var i_t38 := parseUnary(toks, c.pos, end);
-              var r := i_t38;
+              var i_t40 := parseSubscriptOperand(toks, c.pos, end);
+              var r := i_t40;
               match r {
                 case err(_, _) =>
                   return RelRes.err(r.message, r.pos);
@@ -614,8 +627,8 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
               }
           }
         } else if (((((k.CROSS? || k.STAR?) || k.DIVIDE?) || k.LEFTSEMIJOIN?) || k.RIGHTSEMIJOIN?) || k.ANTIJOIN?) {
-          var i_t39 := parseUnary(toks, (p + 1), end);
-          var r := i_t39;
+          var i_t41 := parseUnary(toks, (p + 1), end);
+          var r := i_t41;
           match r {
             case err(_, _) =>
               return RelRes.err(r.message, r.pos);
@@ -647,13 +660,29 @@ method parseOperand(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 28)
 {
-  var i_t40 := kindAt(toks, pos);
-  if i_t40.LPAREN? {
-    var i_t41 := parseParenthesized(toks, pos, end);
-    return i_t41;
+  var i_t42 := kindAt(toks, pos);
+  if i_t42.LPAREN? {
+    var i_t43 := parseParenthesized(toks, pos, end);
+    return i_t43;
   }
-  var i_t42 := parseUnary(toks, pos, end);
-  return i_t42;
+  var i_t44 := parseUnary(toks, pos, end);
+  return i_t44;
+}
+
+method parseSubscriptOperand(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
+  requires (0 <= pos)
+  requires (pos <= |toks|)
+  ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
+  decreases (((|toks| - pos) * 32) + 30)
+{
+  var i_t45 := isCallParen(toks, pos);
+  if i_t45 {
+    var i_t46 := posAt(toks, pos, end);
+    var i_t47 := posAt(toks, pos, end);
+    return RelRes.err((("Write a space before the '(' of the relation at position " + ("" + IntToString(i_t46))) + ": a '(' directly after a name belongs to it (a function call or a list)"), i_t47);
+  }
+  var i_t48 := parseOperand(toks, pos, end);
+  return i_t48;
 }
 
 method parseParenthesized(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
@@ -662,17 +691,17 @@ method parseParenthesized(toks: seq<Token>, pos: int, end: int) returns (res: Re
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 1)
 {
-  var i_t43 := parseUnion(toks, (pos + 1), end);
-  var r := i_t43;
+  var i_t49 := parseUnion(toks, (pos + 1), end);
+  var r := i_t49;
   match r {
     case err(_, _) =>
       return RelRes.err(r.message, r.pos);
     case ok(_, _) =>
-      var i_t44 := kindAt(toks, r.pos);
-      if (!i_t44.RPAREN?) {
-        var i_t45 := expectedErr(toks, r.pos, "RPAREN", end);
-        var i_t46 := posAt(toks, r.pos, end);
-        return RelRes.err(i_t45, i_t46);
+      var i_t50 := kindAt(toks, r.pos);
+      if (!i_t50.RPAREN?) {
+        var i_t51 := expectedErr(toks, r.pos, "RPAREN", end);
+        var i_t52 := posAt(toks, r.pos, end);
+        return RelRes.err(i_t51, i_t52);
       }
       return RelRes.ok(r.node, (r.pos + 1));
   }
@@ -684,23 +713,23 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 27)
 {
-  var i_t47 := kindAt(toks, pos);
-  var k := i_t47;
+  var i_t53 := kindAt(toks, pos);
+  var k := i_t53;
   var q := (pos + 1);
   if k.SIGMA? {
     var c := CondRes.err("", 0);
-    var i_t48 := kindAt(toks, q);
-    if i_t48.LPAREN? {
+    var i_t54 := kindAt(toks, q);
+    if i_t54.LPAREN? {
       c := parseCondBeforeOperand(toks, q, end);
     }
     var i_branch5 := c.err?;
     if i_branch5 {
-      var i_t49 := kindAt(toks, q);
-      i_branch5 := i_t49.LPAREN?;
+      var i_t55 := kindAt(toks, q);
+      i_branch5 := i_t55.LPAREN?;
     }
     if i_branch5 {
-      var i_t50 := posAt(toks, pos, end);
-      return RelRes.err("Selection (\u03C3) requires a condition \u2014 write \u03C3 condition (R), e.g. \u03C3 age > 20 (Person), or \u03C3[condition](R)", i_t50);
+      var i_t56 := posAt(toks, pos, end);
+      return RelRes.err("Selection (\u03C3) requires a condition \u2014 write \u03C3 condition (R), e.g. \u03C3 age > 20 (Person), or \u03C3[condition](R)", i_t56);
     }
     match c {
       case err(_, _) =>
@@ -712,8 +741,8 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
       case err(_, _) =>
         return RelRes.err(c.message, c.pos);
       case ok(_, _) =>
-        var i_t51 := parseOperand(toks, c.pos, end);
-        var r := i_t51;
+        var i_t57 := parseSubscriptOperand(toks, c.pos, end);
+        var r := i_t57;
         match r {
           case err(_, _) =>
             return RelRes.err(r.message, r.pos);
@@ -723,19 +752,19 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     }
   }
   if k.PI? {
-    var i_t52 := kindAt(toks, q);
-    if i_t52.LPAREN? {
-      var i_t53 := posAt(toks, pos, end);
-      return RelRes.err("Projection (\u03C0) requires a column list \u2014 write \u03C0 cols (R), e.g. \u03C0 name, city (Person), or \u03C0[cols](R)", i_t53);
+    var i_t58 := kindAt(toks, q);
+    if i_t58.LPAREN? {
+      var i_t59 := posAt(toks, pos, end);
+      return RelRes.err("Projection (\u03C0) requires a column list \u2014 write \u03C0 cols (R), e.g. \u03C0 name, city (Person), or \u03C0[cols](R)", i_t59);
     }
-    var i_t54 := parseSubscriptColumns(toks, q, end);
-    var cols := i_t54;
+    var i_t60 := parseSubscriptColumns(toks, q, end);
+    var cols := i_t60;
     match cols {
       case err(_, _) =>
         return RelRes.err(cols.message, cols.pos);
       case ok(_, _) =>
-        var i_t55 := parseOperand(toks, cols.pos, end);
-        var r := i_t55;
+        var i_t61 := parseOperand(toks, cols.pos, end);
+        var r := i_t61;
         match r {
           case err(_, _) =>
             return RelRes.err(r.message, r.pos);
@@ -745,12 +774,12 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     }
   }
   if k.RHO? {
-    var i_t56 := parseRelationRename(toks, q, end);
-    var rr := i_t56;
+    var i_t62 := parseRelationRename(toks, q, end);
+    var rr := i_t62;
     match rr {
       case ok(_, _, _) =>
-        var i_t57 := parseOperand(toks, rr.pos, end);
-        var r_2 := i_t57;
+        var i_t63 := parseSubscriptOperand(toks, rr.pos, end);
+        var r_2 := i_t63;
         match r_2 {
           case err(_, _) =>
             return RelRes.err(r_2.message, r_2.pos);
@@ -758,19 +787,19 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
             return RelRes.ok(rename([], r_2.node, Some(rr.name), rr.columns), r_2.pos);
         }
       case mappings =>
-        var i_t58 := kindAt(toks, q);
-        if i_t58.LPAREN? {
-          var i_t59 := posAt(toks, pos, end);
-          return RelRes.err("Rename (\u03C1) requires a new name \u2014 write \u03C1 S (R), \u03C1 old\u2192new (R), or \u03C1[old\u2192new](R)", i_t59);
+        var i_t64 := kindAt(toks, q);
+        if i_t64.LPAREN? {
+          var i_t65 := posAt(toks, pos, end);
+          return RelRes.err("Rename (\u03C1) requires a new name \u2014 write \u03C1 S (R), \u03C1 old\u2192new (R), or \u03C1[old\u2192new](R)", i_t65);
         }
-        var i_t60 := parseSubscriptMappings(toks, q, end);
-        var maps := i_t60;
+        var i_t66 := parseSubscriptMappings(toks, q, end);
+        var maps := i_t66;
         match maps {
           case err(_, _) =>
             return RelRes.err(maps.message, maps.pos);
           case ok(_, _) =>
-            var i_t61 := parseOperand(toks, maps.pos, end);
-            var r := i_t61;
+            var i_t67 := parseSubscriptOperand(toks, maps.pos, end);
+            var r := i_t67;
             match r {
               case err(_, _) =>
                 return RelRes.err(r.message, r.pos);
@@ -781,19 +810,19 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     }
   }
   if k.GAMMA? {
-    var i_t62 := kindAt(toks, q);
-    if i_t62.LPAREN? {
-      var i_t63 := posAt(toks, pos, end);
-      return RelRes.err("Grouping (\u03B3) requires a specification \u2014 write \u03B3 groupCols; AGG(col) (R) or \u03B3[groupCols; AGG(col)](R)", i_t63);
+    var i_t68 := kindAt(toks, q);
+    if i_t68.LPAREN? {
+      var i_t69 := posAt(toks, pos, end);
+      return RelRes.err("Grouping (\u03B3) requires a specification \u2014 write \u03B3 groupCols; AGG(col) (R) or \u03B3[groupCols; AGG(col)](R)", i_t69);
     }
-    var i_t64 := parseSubscriptGroup(toks, q, end);
-    var g := i_t64;
+    var i_t70 := parseSubscriptGroup(toks, q, end);
+    var g := i_t70;
     match g {
       case err(_, _) =>
         return RelRes.err(g.message, g.pos);
       case ok(_, _, _) =>
-        var i_t65 := parseOperand(toks, g.pos, end);
-        var r := i_t65;
+        var i_t71 := parseSubscriptOperand(toks, g.pos, end);
+        var r := i_t71;
         match r {
           case err(_, _) =>
             return RelRes.err(r.message, r.pos);
@@ -803,19 +832,19 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     }
   }
   if k.TAU? {
-    var i_t66 := kindAt(toks, q);
-    if i_t66.LPAREN? {
-      var i_t67 := posAt(toks, pos, end);
-      return RelRes.err("Sort (\u03C4) requires a column list \u2014 write \u03C4 col (R) or \u03C4[col](R)", i_t67);
+    var i_t72 := kindAt(toks, q);
+    if i_t72.LPAREN? {
+      var i_t73 := posAt(toks, pos, end);
+      return RelRes.err("Sort (\u03C4) requires a column list \u2014 write \u03C4 col (R) or \u03C4[col](R)", i_t73);
     }
-    var i_t68 := parseSubscriptSorts(toks, q, end);
-    var s := i_t68;
+    var i_t74 := parseSubscriptSorts(toks, q, end);
+    var s := i_t74;
     match s {
       case err(_, _) =>
         return RelRes.err(s.message, s.pos);
       case ok(_, _) =>
-        var i_t69 := parseOperand(toks, s.pos, end);
-        var r := i_t69;
+        var i_t75 := parseOperand(toks, s.pos, end);
+        var r := i_t75;
         match r {
           case err(_, _) =>
             return RelRes.err(r.message, r.pos);
@@ -825,8 +854,8 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     }
   }
   if k.DELTA? {
-    var i_t70 := parseOperand(toks, q, end);
-    var r := i_t70;
+    var i_t76 := parseOperand(toks, q, end);
+    var r := i_t76;
     match r {
       case err(_, _) =>
         return RelRes.err(r.message, r.pos);
@@ -835,20 +864,20 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     }
   }
   if k.IDENTIFIER? {
-    var i_t71 := parseColumnList(toks, pos, end);
-    var cols := i_t71;
+    var i_t77 := parseColumnList(toks, pos, end);
+    var cols := i_t77;
     var i_branch6 := cols.ok?;
     if i_branch6 {
-      var i_t72 := kindAt(toks, cols.pos);
-      i_branch6 := i_t72.GAMMA?;
+      var i_t78 := kindAt(toks, cols.pos);
+      i_branch6 := i_t78.GAMMA?;
     }
     if i_branch6 {
-      var i_t73 := parseSubscriptAggregates(toks, (cols.pos + 1), end);
-      var aggs := i_t73;
+      var i_t79 := parseSubscriptAggregates(toks, (cols.pos + 1), end);
+      var aggs := i_t79;
       match aggs {
         case ok(_, _) =>
-          var i_t74 := parseOperand(toks, aggs.pos, end);
-          var r := i_t74;
+          var i_t80 := parseSubscriptOperand(toks, aggs.pos, end);
+          var r := i_t80;
           match r {
             case ok(_, _) =>
               return RelRes.ok(group(cols.cols, aggs.aggs, r.node), r.pos);
@@ -859,24 +888,24 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
 
       }
     }
-    var i_t75 := isAssignmentStart(toks, pos);
-    if i_t75 {
-      var i_t76 := textAt(toks, pos);
-      var i_t77 := posAt(toks, pos, end);
-      var i_t78 := posAt(toks, pos, end);
-      return RelRes.err(((("Expected a relation before the assignment to '" + i_t76) + "' at position ") + ("" + IntToString(i_t77))), i_t78);
+    var i_t81 := isAssignmentStart(toks, pos);
+    if i_t81 {
+      var i_t82 := textAt(toks, pos);
+      var i_t83 := posAt(toks, pos, end);
+      var i_t84 := posAt(toks, pos, end);
+      return RelRes.err(((("Expected a relation before the assignment to '" + i_t82) + "' at position ") + ("" + IntToString(i_t83))), i_t84);
     }
-    var i_t79 := textAt(toks, pos);
-    return RelRes.ok(RANode.table(i_t79), q);
+    var i_t85 := textAt(toks, pos);
+    return RelRes.ok(RANode.table(i_t85), q);
   }
   if k.LPAREN? {
-    var i_t80 := parseParenthesized(toks, pos, end);
-    return i_t80;
+    var i_t86 := parseParenthesized(toks, pos, end);
+    return i_t86;
   }
-  var i_t81 := posAt(toks, pos, end);
-  var i_t82 := textAt(toks, pos);
-  var i_t83 := posAt(toks, pos, end);
-  return RelRes.err((((("Expected table name or '(' at position " + ("" + IntToString(i_t81))) + ", got '") + i_t82) + "'"), i_t83);
+  var i_t87 := posAt(toks, pos, end);
+  var i_t88 := textAt(toks, pos);
+  var i_t89 := posAt(toks, pos, end);
+  return RelRes.err((((("Expected table name or '(' at position " + ("" + IntToString(i_t87))) + ", got '") + i_t88) + "'"), i_t89);
 }
 
 method parseRelationRename(toks: seq<Token>, pos: int, end: int) returns (res: RelRenameRes)
@@ -884,37 +913,37 @@ method parseRelationRename(toks: seq<Token>, pos: int, end: int) returns (res: R
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_name, i_result_columns, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
 {
-  var i_t84 := kindAt(toks, pos);
-  var bracketed := i_t84.LBRACKET?;
+  var i_t90 := kindAt(toks, pos);
+  var bracketed := i_t90.LBRACKET?;
   var p := (if bracketed then (pos + 1) else pos);
-  var i_t85 := kindAt(toks, p);
-  if (!i_t85.IDENTIFIER?) {
+  var i_t91 := kindAt(toks, p);
+  if (!i_t91.IDENTIFIER?) {
     return RelRenameRes.mappings;
   }
-  var i_t86 := textAt(toks, p);
-  var name := i_t86;
+  var i_t92 := textAt(toks, p);
+  var name := i_t92;
   var q := (p + 1);
-  var i_t87 := kindAt(toks, q);
-  var i_branch7 := i_t87.ARROW?;
+  var i_t93 := kindAt(toks, q);
+  var i_branch7 := i_t93.ARROW?;
   if !(i_branch7) {
-    var i_t88 := kindAt(toks, q);
-    i_branch7 := i_t88.DOT?;
+    var i_t94 := kindAt(toks, q);
+    i_branch7 := i_t94.DOT?;
   }
   if i_branch7 {
     return RelRenameRes.mappings;
   }
   var columns := None;
   var r := q;
-  var i_t89 := kindAt(toks, q);
-  if i_t89.LPAREN? {
-    var i_t90 := parseParenNames(toks, q, end);
-    var names := i_t90;
+  var i_t95 := kindAt(toks, q);
+  if i_t95.LPAREN? {
+    var i_t96 := parseParenNames(toks, q, end);
+    var names := i_t96;
     var i_branch9 := names.ok?;
     if i_branch9 {
       var i_branch8 := bracketed;
       if !(i_branch8) {
-        var i_t91 := startsOperand(toks, names.pos);
-        i_branch8 := i_t91;
+        var i_t97 := startsOperand(toks, names.pos);
+        i_branch8 := i_t97;
       }
       i_branch9 := i_branch8;
     }
@@ -924,16 +953,16 @@ method parseRelationRename(toks: seq<Token>, pos: int, end: int) returns (res: R
     }
   }
   if bracketed {
-    var i_t92 := kindAt(toks, r);
-    if (!i_t92.RBRACKET?) {
+    var i_t98 := kindAt(toks, r);
+    if (!i_t98.RBRACKET?) {
       return RelRenameRes.mappings;
     }
     return RelRenameRes.ok(name, columns, (r + 1));
   }
   var i_branch10 := (match columns { case Some(_) => false case None => true });
   if i_branch10 {
-    var i_t93 := startsOperand(toks, r);
-    i_branch10 := !(i_t93);
+    var i_t99 := startsOperand(toks, r);
+    i_branch10 := !(i_t99);
   }
   if i_branch10 {
     return RelRenameRes.mappings;
@@ -946,41 +975,41 @@ method parseParenNames(toks: seq<Token>, pos: int, end: int) returns (res: Names
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_names, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
 {
-  var i_t94 := kindAt(toks, pos);
-  if (!i_t94.LPAREN?) {
-    var i_t95 := expectedErr(toks, pos, "LPAREN", end);
-    var i_t96 := posAt(toks, pos, end);
-    return NamesRes.err(i_t95, i_t96);
+  var i_t100 := kindAt(toks, pos);
+  if (!i_t100.LPAREN?) {
+    var i_t101 := expectedErr(toks, pos, "LPAREN", end);
+    var i_t102 := posAt(toks, pos, end);
+    return NamesRes.err(i_t101, i_t102);
   }
-  var i_t97 := kindAt(toks, (pos + 1));
-  if (!i_t97.IDENTIFIER?) {
-    var i_t98 := expectedErr(toks, (pos + 1), "IDENTIFIER", end);
-    var i_t99 := posAt(toks, (pos + 1), end);
-    return NamesRes.err(i_t98, i_t99);
+  var i_t103 := kindAt(toks, (pos + 1));
+  if (!i_t103.IDENTIFIER?) {
+    var i_t104 := expectedErr(toks, (pos + 1), "IDENTIFIER", end);
+    var i_t105 := posAt(toks, (pos + 1), end);
+    return NamesRes.err(i_t104, i_t105);
   }
-  var i_t100 := textAt(toks, (pos + 1));
-  var names := [i_t100];
+  var i_t106 := textAt(toks, (pos + 1));
+  var names := [i_t106];
   var p := (pos + 2);
   while kindAt(toks, p).COMMA?
     invariant ((pos + 2) <= p)
     invariant (p <= |toks|)
     decreases (|toks| - p)
   {
-    var i_t101 := kindAt(toks, (p + 1));
-    if (!i_t101.IDENTIFIER?) {
-      var i_t102 := expectedErr(toks, (p + 1), "IDENTIFIER", end);
-      var i_t103 := posAt(toks, (p + 1), end);
-      return NamesRes.err(i_t102, i_t103);
+    var i_t107 := kindAt(toks, (p + 1));
+    if (!i_t107.IDENTIFIER?) {
+      var i_t108 := expectedErr(toks, (p + 1), "IDENTIFIER", end);
+      var i_t109 := posAt(toks, (p + 1), end);
+      return NamesRes.err(i_t108, i_t109);
     }
-    var i_t104 := textAt(toks, (p + 1));
-    names := (names + [i_t104]);
+    var i_t110 := textAt(toks, (p + 1));
+    names := (names + [i_t110]);
     p := (p + 2);
   }
-  var i_t105 := kindAt(toks, p);
-  if (!i_t105.RPAREN?) {
-    var i_t106 := expectedErr(toks, p, "RPAREN", end);
-    var i_t107 := posAt(toks, p, end);
-    return NamesRes.err(i_t106, i_t107);
+  var i_t111 := kindAt(toks, p);
+  if (!i_t111.RPAREN?) {
+    var i_t112 := expectedErr(toks, p, "RPAREN", end);
+    var i_t113 := posAt(toks, p, end);
+    return NamesRes.err(i_t112, i_t113);
   }
   return NamesRes.ok(names, (p + 1));
 }
@@ -991,19 +1020,19 @@ method parseSubscriptCond(toks: seq<Token>, pos: int, end: int) returns (res: Co
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 21)
 {
-  var i_t108 := kindAt(toks, pos);
-  if i_t108.LBRACKET? {
-    var i_t109 := parseBracketed(toks, pos, end);
-    return i_t109;
+  var i_t114 := kindAt(toks, pos);
+  if i_t114.LBRACKET? {
+    var i_t115 := parseBracketed(toks, pos, end);
+    return i_t115;
   }
-  var i_t110 := parseCondBeforeOperand(toks, pos, end);
-  var c := i_t110;
+  var i_t116 := parseCondBeforeOperand(toks, pos, end);
+  var c := i_t116;
   match c {
     case ok(_, _) =>
       return c;
     case err(_, _) =>
-      var i_t111 := parseOr(toks, pos, end, -1);
-      return i_t111;
+      var i_t117 := parseOr(toks, pos, end);
+      return i_t117;
   }
 }
 
@@ -1013,8 +1042,8 @@ method parseRequiredCond(toks: seq<Token>, pos: int, end: int) returns (res: Con
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 21)
 {
-  var i_t112 := parseSubscriptCond(toks, pos, end);
-  return i_t112;
+  var i_t118 := parseSubscriptCond(toks, pos, end);
+  return i_t118;
 }
 
 method parseBracketed(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
@@ -1023,23 +1052,23 @@ method parseBracketed(toks: seq<Token>, pos: int, end: int) returns (res: CondRe
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 20)
 {
-  var i_t113 := kindAt(toks, pos);
-  if (!i_t113.LBRACKET?) {
-    var i_t114 := expectedErr(toks, pos, "LBRACKET", end);
-    var i_t115 := posAt(toks, pos, end);
-    return CondRes.err(i_t114, i_t115);
+  var i_t119 := kindAt(toks, pos);
+  if (!i_t119.LBRACKET?) {
+    var i_t120 := expectedErr(toks, pos, "LBRACKET", end);
+    var i_t121 := posAt(toks, pos, end);
+    return CondRes.err(i_t120, i_t121);
   }
-  var i_t116 := parseOr(toks, (pos + 1), end, -1);
-  var c := i_t116;
+  var i_t122 := parseOr(toks, (pos + 1), end);
+  var c := i_t122;
   match c {
     case err(_, _) =>
       return CondRes.err(c.message, c.pos);
     case ok(_, _) =>
-      var i_t117 := kindAt(toks, c.pos);
-      if (!i_t117.RBRACKET?) {
-        var i_t118 := expectedErr(toks, c.pos, "RBRACKET", end);
-        var i_t119 := posAt(toks, c.pos, end);
-        return CondRes.err(i_t118, i_t119);
+      var i_t123 := kindAt(toks, c.pos);
+      if (!i_t123.RBRACKET?) {
+        var i_t124 := expectedErr(toks, c.pos, "RBRACKET", end);
+        var i_t125 := posAt(toks, c.pos, end);
+        return CondRes.err(i_t124, i_t125);
       }
       return CondRes.ok(c.cond, (c.pos + 1));
   }
@@ -1051,32 +1080,18 @@ method parseCondBeforeOperand(toks: seq<Token>, pos: int, end: int) returns (res
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 20)
 {
-  var i_t120 := parseOr(toks, pos, end, -1);
-  var withCalls := i_t120;
-  var i_branch11 := withCalls.ok?;
+  var i_t126 := parseOr(toks, pos, end);
+  var c := i_t126;
+  var i_branch11 := c.ok?;
   if i_branch11 {
-    var i_t121 := startsOperand(toks, withCalls.pos);
-    i_branch11 := i_t121;
+    var i_t127 := startsOperand(toks, c.pos);
+    i_branch11 := i_t127;
   }
   if i_branch11 {
-    return withCalls;
+    return c;
   }
-  var k := (|toks| - 2);
-  while (k >= pos)
-    invariant (k <= (|toks| - 2))
-    decreases ((k - pos) + 1)
-  {
-    if ((toks[k].kind.IDENTIFIER? && toks[(k + 1)].kind.LPAREN?) && (toks[(k + 1)].pos == toks[k].end)) {
-      var i_t122 := parseOr(toks, pos, end, k);
-      var c := i_t122;
-      if (c.ok? && (c.pos == (k + 1))) {
-        return c;
-      }
-    }
-    k := (k - 1);
-  }
-  var i_t123 := posAt(toks, pos, end);
-  return CondRes.err("no condition before an operand", i_t123);
+  var i_t128 := posAt(toks, pos, end);
+  return CondRes.err("no condition before an operand", i_t128);
 }
 
 method parseSubscriptColumns(toks: seq<Token>, pos: int, end: int) returns (res: ColsRes)
@@ -1084,25 +1099,25 @@ method parseSubscriptColumns(toks: seq<Token>, pos: int, end: int) returns (res:
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cols, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
 {
-  var i_t124 := kindAt(toks, pos);
-  if i_t124.LBRACKET? {
-    var i_t125 := parseColumnList(toks, (pos + 1), end);
-    var cols := i_t125;
+  var i_t129 := kindAt(toks, pos);
+  if i_t129.LBRACKET? {
+    var i_t130 := parseColumnList(toks, (pos + 1), end);
+    var cols := i_t130;
     match cols {
       case err(_, _) =>
         return ColsRes.err(cols.message, cols.pos);
       case ok(_, _) =>
-        var i_t126 := kindAt(toks, cols.pos);
-        if (!i_t126.RBRACKET?) {
-          var i_t127 := expectedErr(toks, cols.pos, "RBRACKET", end);
-          var i_t128 := posAt(toks, cols.pos, end);
-          return ColsRes.err(i_t127, i_t128);
+        var i_t131 := kindAt(toks, cols.pos);
+        if (!i_t131.RBRACKET?) {
+          var i_t132 := expectedErr(toks, cols.pos, "RBRACKET", end);
+          var i_t133 := posAt(toks, cols.pos, end);
+          return ColsRes.err(i_t132, i_t133);
         }
         return ColsRes.ok(cols.cols, (cols.pos + 1));
     }
   }
-  var i_t129 := parseColumnList(toks, pos, end);
-  return i_t129;
+  var i_t134 := parseColumnList(toks, pos, end);
+  return i_t134;
 }
 
 method parseSubscriptMappings(toks: seq<Token>, pos: int, end: int) returns (res: MapsRes)
@@ -1110,8 +1125,8 @@ method parseSubscriptMappings(toks: seq<Token>, pos: int, end: int) returns (res
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_maps, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
 {
-  var i_t130 := kindAt(toks, pos);
-  var bracketed := i_t130.LBRACKET?;
+  var i_t135 := kindAt(toks, pos);
+  var bracketed := i_t135.LBRACKET?;
   var p := (if bracketed then (pos + 1) else pos);
   var maps: seq<RenameMapping> := [];
   while true
@@ -1120,40 +1135,40 @@ method parseSubscriptMappings(toks: seq<Token>, pos: int, end: int) returns (res
     invariant ((|maps| > 0) ==> (pos < p))
     decreases (|toks| - p)
   {
-    var i_t131 := kindAt(toks, p);
-    if (!i_t131.IDENTIFIER?) {
-      var i_t132 := expectedErr(toks, p, "IDENTIFIER", end);
-      var i_t133 := posAt(toks, p, end);
-      return MapsRes.err(i_t132, i_t133);
+    var i_t136 := kindAt(toks, p);
+    if (!i_t136.IDENTIFIER?) {
+      var i_t137 := expectedErr(toks, p, "IDENTIFIER", end);
+      var i_t138 := posAt(toks, p, end);
+      return MapsRes.err(i_t137, i_t138);
     }
-    var i_t134 := kindAt(toks, (p + 1));
-    if (!i_t134.ARROW?) {
-      var i_t135 := expectedErr(toks, (p + 1), "ARROW", end);
-      var i_t136 := posAt(toks, (p + 1), end);
-      return MapsRes.err(i_t135, i_t136);
+    var i_t139 := kindAt(toks, (p + 1));
+    if (!i_t139.ARROW?) {
+      var i_t140 := expectedErr(toks, (p + 1), "ARROW", end);
+      var i_t141 := posAt(toks, (p + 1), end);
+      return MapsRes.err(i_t140, i_t141);
     }
-    var i_t137 := kindAt(toks, (p + 2));
-    if (!i_t137.IDENTIFIER?) {
-      var i_t138 := expectedErr(toks, (p + 2), "IDENTIFIER", end);
-      var i_t139 := posAt(toks, (p + 2), end);
-      return MapsRes.err(i_t138, i_t139);
+    var i_t142 := kindAt(toks, (p + 2));
+    if (!i_t142.IDENTIFIER?) {
+      var i_t143 := expectedErr(toks, (p + 2), "IDENTIFIER", end);
+      var i_t144 := posAt(toks, (p + 2), end);
+      return MapsRes.err(i_t143, i_t144);
     }
-    var i_t140 := textAt(toks, p);
-    var i_t141 := textAt(toks, (p + 2));
-    maps := (maps + [RenameMapping(i_t140, i_t141)]);
+    var i_t145 := textAt(toks, p);
+    var i_t146 := textAt(toks, (p + 2));
+    maps := (maps + [RenameMapping(i_t145, i_t146)]);
     p := (p + 3);
-    var i_t142 := kindAt(toks, p);
-    if (!i_t142.COMMA?) {
+    var i_t147 := kindAt(toks, p);
+    if (!i_t147.COMMA?) {
       break;
     }
     p := (p + 1);
   }
   if bracketed {
-    var i_t143 := kindAt(toks, p);
-    if (!i_t143.RBRACKET?) {
-      var i_t144 := expectedErr(toks, p, "RBRACKET", end);
-      var i_t145 := posAt(toks, p, end);
-      return MapsRes.err(i_t144, i_t145);
+    var i_t148 := kindAt(toks, p);
+    if (!i_t148.RBRACKET?) {
+      var i_t149 := expectedErr(toks, p, "RBRACKET", end);
+      var i_t150 := posAt(toks, p, end);
+      return MapsRes.err(i_t149, i_t150);
     }
     return MapsRes.ok(maps, (p + 1));
   }
@@ -1165,8 +1180,8 @@ method parseSubscriptSorts(toks: seq<Token>, pos: int, end: int) returns (res: S
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_sorts, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
 {
-  var i_t146 := kindAt(toks, pos);
-  var bracketed := i_t146.LBRACKET?;
+  var i_t151 := kindAt(toks, pos);
+  var bracketed := i_t151.LBRACKET?;
   var p := (if bracketed then (pos + 1) else pos);
   var sorts: seq<SortColumn> := [];
   while true
@@ -1175,38 +1190,38 @@ method parseSubscriptSorts(toks: seq<Token>, pos: int, end: int) returns (res: S
     invariant ((|sorts| > 0) ==> (pos < p))
     decreases (|toks| - p)
   {
-    var i_t147 := parseColumnRef(toks, p, end);
-    var c := i_t147;
+    var i_t152 := parseColumnRef(toks, p, end);
+    var c := i_t152;
     match c {
       case err(_, _) =>
         return SortRes.err(c.message, c.pos);
       case ok(_, _) =>
         p := c.pos;
         var desc := false;
-        var i_t148 := kindAt(toks, p);
-        if i_t148.DESC? {
+        var i_t153 := kindAt(toks, p);
+        if i_t153.DESC? {
           desc := true;
           p := (p + 1);
         } else {
-          var i_t149 := kindAt(toks, p);
-          if i_t149.ASC? {
+          var i_t154 := kindAt(toks, p);
+          if i_t154.ASC? {
             p := (p + 1);
           }
         }
         sorts := (sorts + [SortColumn(c.col, desc)]);
-        var i_t150 := kindAt(toks, p);
-        if (!i_t150.COMMA?) {
+        var i_t155 := kindAt(toks, p);
+        if (!i_t155.COMMA?) {
           break;
         }
         p := (p + 1);
     }
   }
   if bracketed {
-    var i_t151 := kindAt(toks, p);
-    if (!i_t151.RBRACKET?) {
-      var i_t152 := expectedErr(toks, p, "RBRACKET", end);
-      var i_t153 := posAt(toks, p, end);
-      return SortRes.err(i_t152, i_t153);
+    var i_t156 := kindAt(toks, p);
+    if (!i_t156.RBRACKET?) {
+      var i_t157 := expectedErr(toks, p, "RBRACKET", end);
+      var i_t158 := posAt(toks, p, end);
+      return SortRes.err(i_t157, i_t158);
     }
     return SortRes.ok(sorts, (p + 1));
   }
@@ -1218,39 +1233,39 @@ method parseSubscriptGroup(toks: seq<Token>, pos: int, end: int) returns (res: G
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_groupBy, i_result_aggs, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
 {
-  var i_t154 := kindAt(toks, pos);
-  if i_t154.LBRACKET? {
-    var i_t155 := parseGroupSpec(toks, (pos + 1), end, true);
-    var g := i_t155;
+  var i_t159 := kindAt(toks, pos);
+  if i_t159.LBRACKET? {
+    var i_t160 := parseGroupSpec(toks, (pos + 1), end, true);
+    var g := i_t160;
     match g {
       case err(_, _) =>
         return GroupRes.err(g.message, g.pos);
       case ok(_, _, _) =>
-        var i_t156 := kindAt(toks, g.pos);
-        if (!i_t156.RBRACKET?) {
-          var i_t157 := expectedErr(toks, g.pos, "RBRACKET", end);
-          var i_t158 := posAt(toks, g.pos, end);
-          return GroupRes.err(i_t157, i_t158);
+        var i_t161 := kindAt(toks, g.pos);
+        if (!i_t161.RBRACKET?) {
+          var i_t162 := expectedErr(toks, g.pos, "RBRACKET", end);
+          var i_t163 := posAt(toks, g.pos, end);
+          return GroupRes.err(i_t162, i_t163);
         }
         return GroupRes.ok(g.groupBy, g.aggs, (g.pos + 1));
     }
   }
-  var i_t159 := parseGroupSpec(toks, pos, end, true);
-  var withAggs := i_t159;
+  var i_t164 := parseGroupSpec(toks, pos, end, true);
+  var withAggs := i_t164;
   var i_branch12 := withAggs.ok?;
   if i_branch12 {
-    var i_t160 := startsOperand(toks, withAggs.pos);
-    i_branch12 := i_t160;
+    var i_t165 := startsOperand(toks, withAggs.pos);
+    i_branch12 := i_t165;
   }
   if i_branch12 {
     return withAggs;
   }
-  var i_t161 := parseGroupSpec(toks, pos, end, false);
-  var colsOnly := i_t161;
+  var i_t166 := parseGroupSpec(toks, pos, end, false);
+  var colsOnly := i_t166;
   var i_branch13 := colsOnly.ok?;
   if i_branch13 {
-    var i_t162 := startsOperand(toks, colsOnly.pos);
-    i_branch13 := i_t162;
+    var i_t167 := startsOperand(toks, colsOnly.pos);
+    i_branch13 := i_t167;
   }
   if i_branch13 {
     return colsOnly;
@@ -1265,13 +1280,13 @@ method parseGroupSpec(toks: seq<Token>, pos: int, end: int, allowAggs: bool) ret
 {
   var groupBy: seq<ColumnRef> := [];
   var p := pos;
-  var i_t163 := kindAt(toks, p);
-  var i_branch15 := i_t163.IDENTIFIER?;
+  var i_t168 := kindAt(toks, p);
+  var i_branch15 := i_t168.IDENTIFIER?;
   if i_branch15 {
     var i_branch14 := allowAggs;
     if i_branch14 {
-      var i_t164 := kindAt(toks, (p + 1));
-      i_branch14 := i_t164.LPAREN?;
+      var i_t169 := kindAt(toks, (p + 1));
+      i_branch14 := i_t169.LPAREN?;
     }
     i_branch15 := !(i_branch14);
   }
@@ -1282,26 +1297,26 @@ method parseGroupSpec(toks: seq<Token>, pos: int, end: int, allowAggs: bool) ret
       invariant ((|groupBy| > 0) ==> (pos < p))
       decreases (|toks| - p)
     {
-      var i_t165 := parseColumnRef(toks, p, end);
-      var c := i_t165;
+      var i_t170 := parseColumnRef(toks, p, end);
+      var c := i_t170;
       match c {
         case err(_, _) =>
           return GroupRes.err(c.message, c.pos);
         case ok(_, _) =>
           groupBy := (groupBy + [c.col]);
           p := c.pos;
-          var i_t166 := kindAt(toks, p);
-          var i_branch16 := i_t166.COMMA?;
+          var i_t171 := kindAt(toks, p);
+          var i_branch16 := i_t171.COMMA?;
           if i_branch16 {
-            var i_t167 := kindAt(toks, (p + 1));
-            i_branch16 := i_t167.IDENTIFIER?;
+            var i_t172 := kindAt(toks, (p + 1));
+            i_branch16 := i_t172.IDENTIFIER?;
           }
           var i_branch18 := i_branch16;
           if i_branch18 {
             var i_branch17 := allowAggs;
             if i_branch17 {
-              var i_t168 := kindAt(toks, (p + 2));
-              i_branch17 := i_t168.LPAREN?;
+              var i_t173 := kindAt(toks, (p + 2));
+              i_branch17 := i_t173.LPAREN?;
             }
             i_branch18 := !(i_branch17);
           }
@@ -1314,23 +1329,23 @@ method parseGroupSpec(toks: seq<Token>, pos: int, end: int, allowAggs: bool) ret
   }
   if !(allowAggs) {
     if (|groupBy| == 0) {
-      var i_t169 := posAt(toks, p, end);
-      var i_t170 := textAt(toks, p);
-      var i_t171 := posAt(toks, p, end);
-      return GroupRes.err((((("Grouping (\u03B3) expects a column at position " + ("" + IntToString(i_t169))) + ", got '") + i_t170) + "'"), i_t171);
+      var i_t174 := posAt(toks, p, end);
+      var i_t175 := textAt(toks, p);
+      var i_t176 := posAt(toks, p, end);
+      return GroupRes.err((((("Grouping (\u03B3) expects a column at position " + ("" + IntToString(i_t174))) + ", got '") + i_t175) + "'"), i_t176);
     }
     return GroupRes.ok(groupBy, [], p);
   }
   var separated := false;
-  var i_t172 := kindAt(toks, p);
-  if i_t172.SEMICOLON? {
+  var i_t177 := kindAt(toks, p);
+  if i_t177.SEMICOLON? {
     separated := true;
     p := (p + 1);
   } else {
     var i_branch19 := (|groupBy| > 0);
     if i_branch19 {
-      var i_t173 := kindAt(toks, p);
-      i_branch19 := i_t173.COMMA?;
+      var i_t178 := kindAt(toks, p);
+      i_branch19 := i_t178.COMMA?;
     }
     if i_branch19 {
       separated := true;
@@ -1339,14 +1354,14 @@ method parseGroupSpec(toks: seq<Token>, pos: int, end: int, allowAggs: bool) ret
   }
   var i_branch20 := ((|groupBy| > 0) && !(separated));
   if i_branch20 {
-    var i_t174 := kindAt(toks, p);
-    i_branch20 := (!i_t174.IDENTIFIER?);
+    var i_t179 := kindAt(toks, p);
+    i_branch20 := (!i_t179.IDENTIFIER?);
   }
   if i_branch20 {
     return GroupRes.ok(groupBy, [], p);
   }
-  var i_t175 := parseAggregates(toks, p, end);
-  var aggs := i_t175;
+  var i_t180 := parseAggregates(toks, p, end);
+  var aggs := i_t180;
   match aggs {
     case err(_, _) =>
       return GroupRes.err(aggs.message, aggs.pos);
@@ -1360,25 +1375,25 @@ method parseSubscriptAggregates(toks: seq<Token>, pos: int, end: int) returns (r
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_aggs, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
 {
-  var i_t176 := kindAt(toks, pos);
-  if i_t176.LBRACKET? {
-    var i_t177 := parseAggregates(toks, (pos + 1), end);
-    var a := i_t177;
+  var i_t181 := kindAt(toks, pos);
+  if i_t181.LBRACKET? {
+    var i_t182 := parseAggregates(toks, (pos + 1), end);
+    var a := i_t182;
     match a {
       case err(_, _) =>
         return AggsRes.err(a.message, a.pos);
       case ok(_, _) =>
-        var i_t178 := kindAt(toks, a.pos);
-        if (!i_t178.RBRACKET?) {
-          var i_t179 := expectedErr(toks, a.pos, "RBRACKET", end);
-          var i_t180 := posAt(toks, a.pos, end);
-          return AggsRes.err(i_t179, i_t180);
+        var i_t183 := kindAt(toks, a.pos);
+        if (!i_t183.RBRACKET?) {
+          var i_t184 := expectedErr(toks, a.pos, "RBRACKET", end);
+          var i_t185 := posAt(toks, a.pos, end);
+          return AggsRes.err(i_t184, i_t185);
         }
         return AggsRes.ok(a.aggs, (a.pos + 1));
     }
   }
-  var i_t181 := parseAggregates(toks, pos, end);
-  return i_t181;
+  var i_t186 := parseAggregates(toks, pos, end);
+  return i_t186;
 }
 
 method parseAggregates(toks: seq<Token>, pos: int, end: int) returns (res: AggsRes)
@@ -1394,29 +1409,29 @@ method parseAggregates(toks: seq<Token>, pos: int, end: int) returns (res: AggsR
     invariant ((|aggs| > 0) ==> (pos < p))
     decreases (|toks| - p)
   {
-    var i_t182 := kindAt(toks, p);
-    if (!i_t182.IDENTIFIER?) {
-      var i_t183 := expectedErr(toks, p, "IDENTIFIER", end);
-      var i_t184 := posAt(toks, p, end);
-      return AggsRes.err(i_t183, i_t184);
-    }
-    var i_t186 := textAt(toks, p);
-    var i_t185 := asciiUpper(i_t186);
-    var func := i_t185;
-    var i_t187 := kindAt(toks, (p + 1));
-    if (!i_t187.LPAREN?) {
-      var i_t188 := expectedErr(toks, (p + 1), "LPAREN", end);
-      var i_t189 := posAt(toks, (p + 1), end);
+    var i_t187 := kindAt(toks, p);
+    if (!i_t187.IDENTIFIER?) {
+      var i_t188 := expectedErr(toks, p, "IDENTIFIER", end);
+      var i_t189 := posAt(toks, p, end);
       return AggsRes.err(i_t188, i_t189);
+    }
+    var i_t191 := textAt(toks, p);
+    var i_t190 := asciiUpper(i_t191);
+    var func := i_t190;
+    var i_t192 := kindAt(toks, (p + 1));
+    if (!i_t192.LPAREN?) {
+      var i_t193 := expectedErr(toks, (p + 1), "LPAREN", end);
+      var i_t194 := posAt(toks, (p + 1), end);
+      return AggsRes.err(i_t193, i_t194);
     }
     var col := ColumnRef(None, "*");
     var q := (p + 2);
-    var i_t190 := kindAt(toks, q);
-    if i_t190.STAR? {
+    var i_t195 := kindAt(toks, q);
+    if i_t195.STAR? {
       q := (q + 1);
     } else {
-      var i_t191 := parseColumnRef(toks, q, end);
-      var c := i_t191;
+      var i_t196 := parseColumnRef(toks, q, end);
+      var c := i_t196;
       match c {
         case err(_, _) =>
           return AggsRes.err(c.message, c.pos);
@@ -1425,30 +1440,30 @@ method parseAggregates(toks: seq<Token>, pos: int, end: int) returns (res: AggsR
           q := c.pos;
       }
     }
-    var i_t192 := kindAt(toks, q);
-    if (!i_t192.RPAREN?) {
-      var i_t193 := expectedErr(toks, q, "RPAREN", end);
-      var i_t194 := posAt(toks, q, end);
-      return AggsRes.err(i_t193, i_t194);
+    var i_t197 := kindAt(toks, q);
+    if (!i_t197.RPAREN?) {
+      var i_t198 := expectedErr(toks, q, "RPAREN", end);
+      var i_t199 := posAt(toks, q, end);
+      return AggsRes.err(i_t198, i_t199);
     }
     q := (q + 1);
     var alias := None;
-    var i_t195 := kindAt(toks, q);
-    if i_t195.AS? {
-      var i_t196 := kindAt(toks, (q + 1));
-      if (!i_t196.IDENTIFIER?) {
-        var i_t197 := expectedErr(toks, (q + 1), "IDENTIFIER", end);
-        var i_t198 := posAt(toks, (q + 1), end);
-        return AggsRes.err(i_t197, i_t198);
+    var i_t200 := kindAt(toks, q);
+    if i_t200.AS? {
+      var i_t201 := kindAt(toks, (q + 1));
+      if (!i_t201.IDENTIFIER?) {
+        var i_t202 := expectedErr(toks, (q + 1), "IDENTIFIER", end);
+        var i_t203 := posAt(toks, (q + 1), end);
+        return AggsRes.err(i_t202, i_t203);
       }
-      var i_t199 := textAt(toks, (q + 1));
-      alias := Some(i_t199);
+      var i_t204 := textAt(toks, (q + 1));
+      alias := Some(i_t204);
       q := (q + 2);
     }
     aggs := (aggs + [AggregateExpr(func, col, alias)]);
     p := q;
-    var i_t200 := kindAt(toks, p);
-    if (!i_t200.COMMA?) {
+    var i_t205 := kindAt(toks, p);
+    if (!i_t205.COMMA?) {
       break;
     }
     p := (p + 1);
@@ -1469,16 +1484,16 @@ method parseColumnList(toks: seq<Token>, pos: int, end: int) returns (res: ColsR
     invariant ((|cols| > 0) ==> (pos < p))
     decreases (|toks| - p)
   {
-    var i_t201 := parseColumnRef(toks, p, end);
-    var c := i_t201;
+    var i_t206 := parseColumnRef(toks, p, end);
+    var c := i_t206;
     match c {
       case err(_, _) =>
         return ColsRes.err(c.message, c.pos);
       case ok(_, _) =>
         cols := (cols + [c.col]);
         p := c.pos;
-        var i_t202 := kindAt(toks, p);
-        if (!i_t202.COMMA?) {
+        var i_t207 := kindAt(toks, p);
+        if (!i_t207.COMMA?) {
           break;
         }
         p := (p + 1);
@@ -1487,14 +1502,14 @@ method parseColumnList(toks: seq<Token>, pos: int, end: int) returns (res: ColsR
   return ColsRes.ok(cols, p);
 }
 
-method parseOr(toks: seq<Token>, pos: int, end: int, columnAt: int) returns (res: CondRes)
+method parseOr(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
   requires (0 <= pos)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 19)
 {
-  var i_t203 := parseAnd(toks, pos, end, columnAt);
-  var first := i_t203;
+  var i_t208 := parseAnd(toks, pos, end);
+  var first := i_t208;
   match first {
     case err(_, _) =>
       return CondRes.err(first.message, first.pos);
@@ -1506,8 +1521,8 @@ method parseOr(toks: seq<Token>, pos: int, end: int, columnAt: int) returns (res
         invariant (p <= |toks|)
         decreases (|toks| - p)
       {
-        var i_t204 := parseAnd(toks, (p + 1), end, columnAt);
-        var r := i_t204;
+        var i_t209 := parseAnd(toks, (p + 1), end);
+        var r := i_t209;
         match r {
           case err(_, _) =>
             return CondRes.err(r.message, r.pos);
@@ -1520,14 +1535,14 @@ method parseOr(toks: seq<Token>, pos: int, end: int, columnAt: int) returns (res
   }
 }
 
-method parseAnd(toks: seq<Token>, pos: int, end: int, columnAt: int) returns (res: CondRes)
+method parseAnd(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
   requires (0 <= pos)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 18)
 {
-  var i_t205 := parseNot(toks, pos, end, columnAt);
-  var first := i_t205;
+  var i_t210 := parseNot(toks, pos, end);
+  var first := i_t210;
   match first {
     case err(_, _) =>
       return CondRes.err(first.message, first.pos);
@@ -1539,8 +1554,8 @@ method parseAnd(toks: seq<Token>, pos: int, end: int, columnAt: int) returns (re
         invariant (p <= |toks|)
         decreases (|toks| - p)
       {
-        var i_t206 := parseNot(toks, (p + 1), end, columnAt);
-        var r := i_t206;
+        var i_t211 := parseNot(toks, (p + 1), end);
+        var r := i_t211;
         match r {
           case err(_, _) =>
             return CondRes.err(r.message, r.pos);
@@ -1553,16 +1568,16 @@ method parseAnd(toks: seq<Token>, pos: int, end: int, columnAt: int) returns (re
   }
 }
 
-method parseNot(toks: seq<Token>, pos: int, end: int, columnAt: int) returns (res: CondRes)
+method parseNot(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
   requires (0 <= pos)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 17)
 {
-  var i_t207 := kindAt(toks, pos);
-  if i_t207.NOT? {
-    var i_t208 := parseNot(toks, (pos + 1), end, columnAt);
-    var r := i_t208;
+  var i_t212 := kindAt(toks, pos);
+  if i_t212.NOT? {
+    var i_t213 := parseNot(toks, (pos + 1), end);
+    var r := i_t213;
     match r {
       case err(_, _) =>
         return CondRes.err(r.message, r.pos);
@@ -1570,50 +1585,50 @@ method parseNot(toks: seq<Token>, pos: int, end: int, columnAt: int) returns (re
         return CondRes.ok(not(r.cond), r.pos);
     }
   }
-  var i_t209 := parseComparison(toks, pos, end, columnAt);
-  return i_t209;
+  var i_t214 := parseComparison(toks, pos, end);
+  return i_t214;
 }
 
-method parseComparison(toks: seq<Token>, pos: int, end: int, columnAt: int) returns (res: CondRes)
+method parseComparison(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
   requires (0 <= pos)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 16)
 {
-  var i_t210 := kindAt(toks, pos);
-  if i_t210.LPAREN? {
-    var i_t211 := parseOr(toks, (pos + 1), end, columnAt);
-    var c := i_t211;
+  var i_t215 := kindAt(toks, pos);
+  if i_t215.LPAREN? {
+    var i_t216 := parseOr(toks, (pos + 1), end);
+    var c := i_t216;
     match c {
       case err(_, _) =>
         return CondRes.err(c.message, c.pos);
       case ok(_, _) =>
-        var i_t212 := kindAt(toks, c.pos);
-        if (!i_t212.RPAREN?) {
-          var i_t213 := expectedErr(toks, c.pos, "RPAREN", end);
-          var i_t214 := posAt(toks, c.pos, end);
-          return CondRes.err(i_t213, i_t214);
+        var i_t217 := kindAt(toks, c.pos);
+        if (!i_t217.RPAREN?) {
+          var i_t218 := expectedErr(toks, c.pos, "RPAREN", end);
+          var i_t219 := posAt(toks, c.pos, end);
+          return CondRes.err(i_t218, i_t219);
         }
         return CondRes.ok(c.cond, (c.pos + 1));
     }
   }
-  var i_t215 := parseValue(toks, pos, end, columnAt);
-  var left := i_t215;
+  var i_t220 := parseValue(toks, pos, end);
+  var left := i_t220;
   match left {
     case err(_, _) =>
       return CondRes.err(left.message, left.pos);
     case ok(_, _) =>
-      var i_t217 := kindAt(toks, left.pos);
-      var i_t216 := comparator(i_t217);
-      var op := i_t216;
+      var i_t222 := kindAt(toks, left.pos);
+      var i_t221 := comparator(i_t222);
+      var op := i_t221;
       if (op == "") {
-        var i_t218 := posAt(toks, left.pos, end);
-        var i_t219 := textAt(toks, left.pos);
-        var i_t220 := posAt(toks, left.pos, end);
-        return CondRes.err((((("Expected comparison operator at position " + ("" + IntToString(i_t218))) + ", got '") + i_t219) + "'"), i_t220);
+        var i_t223 := posAt(toks, left.pos, end);
+        var i_t224 := textAt(toks, left.pos);
+        var i_t225 := posAt(toks, left.pos, end);
+        return CondRes.err((((("Expected comparison operator at position " + ("" + IntToString(i_t223))) + ", got '") + i_t224) + "'"), i_t225);
       }
-      var i_t221 := parseValue(toks, (left.pos + 1), end, columnAt);
-      var right := i_t221;
+      var i_t226 := parseValue(toks, (left.pos + 1), end);
+      var right := i_t226;
       match right {
         case err(_, _) =>
           return CondRes.err(right.message, right.pos);
@@ -1623,74 +1638,74 @@ method parseComparison(toks: seq<Token>, pos: int, end: int, columnAt: int) retu
   }
 }
 
-method parseValue(toks: seq<Token>, pos: int, end: int, columnAt: int) returns (res: ValRes)
+method parseValue(toks: seq<Token>, pos: int, end: int) returns (res: ValRes)
   requires (0 <= pos)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_value, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   decreases (((|toks| - pos) * 32) + 15)
 {
-  var i_t222 := kindAt(toks, pos);
-  var k := i_t222;
+  var i_t227 := kindAt(toks, pos);
+  var k := i_t227;
   if k.STRING? {
-    var i_t223 := textAt(toks, pos);
-    return ValRes.ok(string_(i_t223), (pos + 1));
+    var i_t228 := textAt(toks, pos);
+    return ValRes.ok(string_(i_t228), (pos + 1));
   }
   if k.NUMBER? {
-    var i_t224 := textAt(toks, pos);
-    return ValRes.ok(number(i_t224), (pos + 1));
+    var i_t229 := textAt(toks, pos);
+    return ValRes.ok(number(i_t229), (pos + 1));
   }
   if (!k.IDENTIFIER?) {
-    var i_t225 := posAt(toks, pos, end);
-    var i_t226 := textAt(toks, pos);
-    var i_t227 := posAt(toks, pos, end);
-    return ValRes.err((((("Expected value expression at position " + ("" + IntToString(i_t225))) + ", got '") + i_t226) + "'"), i_t227);
+    var i_t230 := posAt(toks, pos, end);
+    var i_t231 := textAt(toks, pos);
+    var i_t232 := posAt(toks, pos, end);
+    return ValRes.err((((("Expected value expression at position " + ("" + IntToString(i_t230))) + ", got '") + i_t231) + "'"), i_t232);
   }
-  var i_t228 := textAt(toks, pos);
-  var name := i_t228;
-  if ((((pos != columnAt) && ((pos + 1) < |toks|)) && toks[(pos + 1)].kind.LPAREN?) && (toks[(pos + 1)].pos == toks[pos].end)) {
+  var i_t233 := textAt(toks, pos);
+  var name := i_t233;
+  if ((((pos + 1) < |toks|) && toks[(pos + 1)].kind.LPAREN?) && (toks[(pos + 1)].pos == toks[pos].end)) {
     var args: seq<ValueExpr> := [];
     var p := (pos + 2);
-    var i_t229 := kindAt(toks, p);
-    if (!i_t229.RPAREN?) {
+    var i_t234 := kindAt(toks, p);
+    if (!i_t234.RPAREN?) {
       while true
         invariant ((pos + 2) <= p)
         invariant (p <= |toks|)
         decreases (|toks| - p)
       {
-        var i_t230 := parseValue(toks, p, end, columnAt);
-        var a := i_t230;
+        var i_t235 := parseValue(toks, p, end);
+        var a := i_t235;
         match a {
           case err(_, _) =>
             return ValRes.err(a.message, a.pos);
           case ok(_, _) =>
             args := (args + [a.value]);
             p := a.pos;
-            var i_t231 := kindAt(toks, p);
-            if (!i_t231.COMMA?) {
+            var i_t236 := kindAt(toks, p);
+            if (!i_t236.COMMA?) {
               break;
             }
             p := (p + 1);
         }
       }
     }
-    var i_t232 := kindAt(toks, p);
-    if (!i_t232.RPAREN?) {
-      var i_t233 := expectedErr(toks, p, "RPAREN", end);
-      var i_t234 := posAt(toks, p, end);
-      return ValRes.err(i_t233, i_t234);
+    var i_t237 := kindAt(toks, p);
+    if (!i_t237.RPAREN?) {
+      var i_t238 := expectedErr(toks, p, "RPAREN", end);
+      var i_t239 := posAt(toks, p, end);
+      return ValRes.err(i_t238, i_t239);
     }
     return ValRes.ok(functionCall(name, args), (p + 1));
   }
-  var i_t235 := kindAt(toks, (pos + 1));
-  if i_t235.DOT? {
-    var i_t236 := kindAt(toks, (pos + 2));
-    if (!i_t236.IDENTIFIER?) {
-      var i_t237 := expectedErr(toks, (pos + 2), "IDENTIFIER", end);
-      var i_t238 := posAt(toks, (pos + 2), end);
-      return ValRes.err(i_t237, i_t238);
+  var i_t240 := kindAt(toks, (pos + 1));
+  if i_t240.DOT? {
+    var i_t241 := kindAt(toks, (pos + 2));
+    if (!i_t241.IDENTIFIER?) {
+      var i_t242 := expectedErr(toks, (pos + 2), "IDENTIFIER", end);
+      var i_t243 := posAt(toks, (pos + 2), end);
+      return ValRes.err(i_t242, i_t243);
     }
-    var i_t239 := textAt(toks, (pos + 2));
-    return ValRes.ok(columnRef(ColumnRef(Some(name), i_t239)), (pos + 3));
+    var i_t244 := textAt(toks, (pos + 2));
+    return ValRes.ok(columnRef(ColumnRef(Some(name), i_t244)), (pos + 3));
   }
   return ValRes.ok(columnRef(ColumnRef(None, name)), (pos + 1));
 }

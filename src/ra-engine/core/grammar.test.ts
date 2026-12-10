@@ -155,16 +155,22 @@ describe("formal grammar (docs/ra-grammar.ebnf)", () => {
     expect(accepted).toBeGreaterThan(50);
   }, 60_000);
 
-  // Found by the completeness proof: the condition's last name is followed by
-  // the operand's "(", while earlier names in the condition are function calls.
+  // In a condition, ρ or γ subscript, name( is always a call, column list or
+  // aggregate; an operand after a name needs a space before its parenthesis.
   it.each([
-    "σ f(x) = b(R)",
-    "σ a = b(c) or d = e(R)",
-    "R ⋈ f(x) = b(S)",
-    "σ YEAR(d) = x(R)",
-  ])("parses an implicit condition ending right before the operand: %s", (text) => {
-    expect(grammarAccepts(text)).toBe(true);
-    expect(parserAccepts(text)).toBe(true);
+    ["σ f(x) = b(R)", false],
+    ["σ f(x) = b (R)", true],
+    ["σ a = b(c) (R)", true],
+    ["R ⋈ f(x) = b (S)", true],
+    ["R ⋈ a = b(S)", false],
+    ["ρ S(a) (R)", true],
+    ["ρ S(a)", false],
+    ["γ a(R)", false],
+    ["γ a (R)", true],
+    ["π a(R)", true],
+  ] as const)("a parenthesis directly after a name: %j accepted = %s", (text, accepted) => {
+    expect(grammarAccepts(text)).toBe(accepted);
+    expect(parserAccepts(text)).toBe(accepted);
   });
 
   // A statement that starts with γ or "(" needs a ";" before it, or it would continue the one before
