@@ -154,4 +154,16 @@ describe("formal grammar (docs/ra-grammar.ebnf)", () => {
     expect(mismatches.slice(0, 10)).toEqual([]);
     expect(accepted).toBeGreaterThan(50);
   }, 60_000);
+
+  // Found by the completeness proof: the condition's last name is followed by
+  // the operand's "(", while earlier names in the condition are function calls.
+  it.each([
+    "σ f(x) = b(R)",
+    "σ a = b(c) or d = e(R)",
+    "R ⋈ f(x) = b(S)",
+    "σ YEAR(d) = x(R)",
+  ])("parses an implicit condition ending right before the operand: %s", (text) => {
+    expect(grammarAccepts(text)).toBe(true);
+    expect(parserAccepts(text)).toBe(true);
+  });
 });
