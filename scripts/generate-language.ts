@@ -12,7 +12,7 @@ import { createDecipheriv, scryptSync } from "crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import type { SqlJsStatic } from "sql.js";
-import type { OracleData } from "../data/oracle-types";
+import type { OracleData, OracleQueries } from "../data/oracle-types";
 import type { LanguageDefinition, CanonicalTable } from "../languages/types";
 import { normalizePgValue } from "../src/database/pgNormalize";
 
@@ -352,7 +352,7 @@ async function generateSqliteLanguage(lang: LanguageDefinition, SQL: SqlJsStatic
     return { columns: [], values: [] };
   }
 
-  const { categories, errorCount } = buildQuestionPool(lang, runQuery);
+  const { categories, errorCount } = await buildQuestionPool(lang, async t => runQuery(t), false);
 
   const outputDir = join(__dirname, "..", "public", "languages", lang.code);
   if (!existsSync(outputDir)) mkdirSync(outputDir, { recursive: true });
@@ -399,7 +399,7 @@ async function generatePgLanguage(lang: LanguageDefinition, outputCode: string):
     return { columns: [], values: [] };
   }
 
-  const { categories, errorCount } = await buildQuestionPoolAsync(lang, runQueryAsync);
+  const { categories, errorCount } = await buildQuestionPool(lang, runQueryAsync, true);
 
   const outputDir = join(__dirname, "..", "public", "languages", outputCode);
   if (!existsSync(outputDir)) mkdirSync(outputDir, { recursive: true });
@@ -415,90 +415,66 @@ async function generatePgLanguage(lang: LanguageDefinition, outputCode: string):
 }
 
 // ── Shared question pool building ──────────────────────────────
+interface PoolResults {
+  result: ResultData;
+  alternative_results?: ResultData[];
+}
+
+interface PoolQuestion extends PoolResults {
+  id: number;
+  description: string;
+  display_sequence: string;
+  /** Relational-algebra variant: its own wording and expected results, used in RA mode */
+  ra?: PoolResults & { description: string };
+}
+
 interface CategoryEntry {
   category_id: number;
   display_number: number;
-  questions: Array<{
-    id: number;
-    description: string;
-    display_sequence: string;
-    result: ResultData;
-    alternative_results?: ResultData[];
-  }>;
+  questions: PoolQuestion[];
 }
 
-function buildQuestionPool(
-  lang: LanguageDefinition,
-  runQuery: (template: string) => ResultData,
-): { categories: CategoryEntry[]; errorCount: number } {
-  const categoryMap = new Map<number, CategoryEntry>();
-  let errorCount = 0;
-
-  for (const q of oracle.questions) {
-    const description = lang.questionDescriptions[q.id];
-    if (!description) {
-      console.error(`Missing question description for Q${q.id} in language ${lang.code}`);
-      errorCount++;
-      continue;
-    }
-
-    let result: ResultData;
-    try {
-      result = runQuery(q.query);
-    } catch (e) {
-      console.error(`Error running query for Q${q.id}: ${(e as Error).message}`);
-      console.error(`  Resolved query: ${resolveQuery(q.query, lang)}`);
-      errorCount++;
-      continue;
-    }
-
-    let alternative_results: ResultData[] | undefined;
-    if (q.alternativeQueries && q.alternativeQueries.length > 0) {
-      alternative_results = [];
-      for (let i = 0; i < q.alternativeQueries.length; i++) {
-        try {
-          alternative_results.push(runQuery(q.alternativeQueries[i]));
-        } catch (e) {
-          console.error(`Error running alternative query ${i + 1} for Q${q.id}: ${(e as Error).message}`);
-          errorCount++;
-        }
-      }
-      if (alternative_results.length === 0) alternative_results = undefined;
-    }
-
-    if (!categoryMap.has(q.categoryId)) {
-      categoryMap.set(q.categoryId, {
-        category_id: q.categoryId,
-        display_number: q.displayNumber,
-        questions: [],
-      });
-    }
-
-    categoryMap.get(q.categoryId)!.questions.push({
-      id: q.id,
-      description,
-      display_sequence: q.displaySequence,
-      result,
-      ...(alternative_results ? { alternative_results } : {}),
-    });
-  }
-
-  const categories = Array.from(categoryMap.values()).sort((a, b) => a.category_id - b.category_id);
-  for (const cat of categories) {
-    cat.questions.sort((a, b) => a.display_sequence.localeCompare(b.display_sequence));
-  }
-
-  return { categories, errorCount };
-}
-
-async function buildQuestionPoolAsync(
+async function buildQuestionPool(
   lang: LanguageDefinition,
   runQuery: (template: string) => Promise<ResultData>,
-  isPg = true,
+  isPg: boolean,
 ): Promise<{ categories: CategoryEntry[]; errorCount: number }> {
   const categoryMap = new Map<number, CategoryEntry>();
   let errorCount = 0;
 
+  // Runs one variant's reference queries; null if the primary query fails.
+  async function runVariant(qid: number, v: OracleQueries, label: string): Promise<PoolResults | null> {
+    const queryTemplate = (isPg && v.pgQuery) ? v.pgQuery : v.query;
+    let result: ResultData;
+    try {
+      result = await runQuery(queryTemplate);
+    } catch (e) {
+      console.error(`Error running ${label}query for Q${qid}: ${(e as Error).message}`);
+      console.error(`  Resolved query: ${resolveQuery(queryTemplate, lang)}`);
+      errorCount++;
+      return null;
+    }
+
+    const altQueries = (isPg && v.pgAlternativeQueries) ? v.pgAlternativeQueries : v.alternativeQueries;
+    const alternative_results: ResultData[] = [];
+    for (let i = 0; i < (altQueries?.length ?? 0); i++) {
+      try {
+        alternative_results.push(await runQuery(altQueries![i]));
+      } catch (e) {
+        console.error(`Error running ${label}alternative query ${i + 1} for Q${qid}: ${(e as Error).message}`);
+        errorCount++;
+      }
+    }
+    return { result, ...(alternative_results.length > 0 ? { alternative_results } : {}) };
+  }
+
+  for (const id of Object.keys(lang.raQuestionDescriptions ?? {}).map(Number)) {
+    if (!oracle.questions.some(q => q.id === id && q.ra)) {
+      console.error(`RA description for Q${id} in language ${lang.code}, but the oracle has no RA variant for it`);
+      errorCount++;
+    }
+  }
+
   for (const q of oracle.questions) {
     const description = lang.questionDescriptions[q.id];
     if (!description) {
@@ -507,30 +483,19 @@ async function buildQuestionPoolAsync(
       continue;
     }
 
-    const queryTemplate = (isPg && q.pgQuery) ? q.pgQuery : q.query;
-    let result: ResultData;
-    try {
-      result = await runQuery(queryTemplate);
-    } catch (e) {
-      console.error(`Error running query for Q${q.id}: ${(e as Error).message}`);
-      console.error(`  Resolved query: ${resolveQuery(queryTemplate, lang)}`);
-      errorCount++;
-      continue;
-    }
+    const main = await runVariant(q.id, q, "");
+    if (!main) continue;
 
-    const altQueries = (isPg && q.pgAlternativeQueries) ? q.pgAlternativeQueries : q.alternativeQueries;
-    let alternative_results: ResultData[] | undefined;
-    if (altQueries && altQueries.length > 0) {
-      alternative_results = [];
-      for (let i = 0; i < altQueries.length; i++) {
-        try {
-          alternative_results.push(await runQuery(altQueries[i]));
-        } catch (e) {
-          console.error(`Error running alternative query ${i + 1} for Q${q.id}: ${(e as Error).message}`);
-          errorCount++;
-        }
+    let ra: PoolQuestion["ra"];
+    if (q.ra) {
+      const raDescription = lang.raQuestionDescriptions?.[q.id];
+      const raResults = await runVariant(q.id, q.ra, "RA ");
+      if (!raDescription) {
+        console.error(`Missing RA question description for Q${q.id} in language ${lang.code}`);
+        errorCount++;
+      } else if (raResults) {
+        ra = { description: raDescription, ...raResults };
       }
-      if (alternative_results.length === 0) alternative_results = undefined;
     }
 
     if (!categoryMap.has(q.categoryId)) {
@@ -545,8 +510,8 @@ async function buildQuestionPoolAsync(
       id: q.id,
       description,
       display_sequence: q.displaySequence,
-      result,
-      ...(alternative_results ? { alternative_results } : {}),
+      ...main,
+      ...(ra ? { ra } : {}),
     });
   }
 

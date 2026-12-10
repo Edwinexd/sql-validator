@@ -153,13 +153,6 @@ export function skipWs(code: string, i: number): number {
 export const IDENT_START = /[a-zA-Z_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]/;
 export const IDENT_CHAR = /[a-zA-Z0-9_\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F]/;
 
-const BARE_NAME = new RegExp(`^${IDENT_START.source}${IDENT_CHAR.source}*$`);
-
-/** Whether generated SQL is just a table or variable name, such as ANSTÄLLD */
-export function isBareName(sql: string): boolean {
-  return BARE_NAME.test(sql);
-}
-
 /**
  * A wrapper function that produces a styled HTML span.
  * Takes a semantic token type and the escaped text.
@@ -309,6 +302,9 @@ const INCOMPLETE_END = /(?:[=<>!,;.]|→|->|\b(?:and|or|not|as))$/i;
 /** operand: a group or word that may be the operand; call: a name's argument list */
 type Item = "operand" | "call" | "other";
 
+/** The last item scanned; `word` marks a plain word, `afterWord` one that directly follows another (`city Person`) */
+interface Last { start: number; kind: Item; word?: boolean; afterWord?: boolean }
+
 /**
  * Find an implicit (bracket-free) subscript starting at `start`, as written
  * in lecture notation and pasted from Word: `σ age > 20 (R)`, `π a, b R`,
@@ -317,7 +313,8 @@ type Item = "operand" | "call" | "other";
  * expression ends, or the next prefix operator (π a σ … R).
  *
  * - A parenthesis directly after a name is a call (COUNT(x), ρ P(a, b)).
- * - For γ, `;` separates grouping columns from aggregates.
+ * - For γ, a `;` straight after the grouping columns separates them from the
+ *   aggregates; any other `;` (after the operand, or a second one) ends the statement.
  * - A line break ends the scan unless the subscript is still incomplete
  *   (empty, or ending in an operator such as `=`, `,` or `and`).
  *
@@ -325,8 +322,9 @@ type Item = "operand" | "call" | "other";
  */
 export function scanImplicitSubscript(code: string, start: number, op: string): [number, string] | null {
   let k = start;
-  let last: { start: number; kind: Item } | null = null;
+  let last: Last | null = null;
   let operatorFollows = false;
+  let gammaSeparated = false;
 
   // At a line break an argument list (COUNT(x) / AS n) is not taken as the operand
   const candidate = (atLineBreak = false): [number, string] | null => {
@@ -345,7 +343,15 @@ export function scanImplicitSubscript(code: string, start: number, op: string): 
       if (ch === " " || ch === "\t") { k++; continue; }
       if (ch === "-" && code[k + 1] === "-") break; // comment
       if (ch === ")") break; // closes an enclosing group
-      if (ch === ";" && op !== "γ") break; // statement separator
+      if (ch === ";") {
+        // γ's separator follows its grouping columns: a plain word that is not itself the operand
+        const separator = op === "γ" && !gammaSeparated && !!last?.word && !last.afterWord;
+        if (!separator) break; // statement separator
+        gammaSeparated = true;
+        last = { start: k, kind: "other" };
+        k++;
+        continue;
+      }
       if (ch === "<" && code[k + 1] === "-") break; // assignment
       if (ch === "|" && /^\|(?:[Xx]|><)\|/.test(code.slice(k))) break; // |X| join
       if (UNARY_SYMBOLS.has(ch)) { operatorFollows = true; break; }
@@ -369,7 +375,7 @@ export function scanImplicitSubscript(code: string, start: number, op: string): 
         if (UNARY_KEYWORDS.has(bare)) { operatorFollows = true; break; }
         if (BINARY_KEYWORDS.has(bare)) break;
         const isPlainWord = !LOGIC_KEYWORDS.has(bare) && !MODIFIER_KEYWORDS.has(bare) && code[end] !== "." && code[k - 1] !== ".";
-        last = { start: k, kind: isPlainWord ? "operand" : "other" };
+        last = { start: k, kind: isPlainWord ? "operand" : "other", word: isPlainWord, afterWord: isPlainWord && !!last?.word };
         k = end;
         continue;
       }

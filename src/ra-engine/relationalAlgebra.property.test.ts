@@ -14,7 +14,7 @@ import { SqliteEngine } from "../database/sqliteEngine";
 import { PgliteEngine } from "../database/pgliteEngine";
 import type { DatabaseEngine } from "../database/types";
 import {
-  ExprGen, Rand, STYLES, canonical, evaluate, extractAssignments, printExpr, printTokens, schemaSQL,
+  ExprGen, Rand, STYLES, canonical, evaluate, extractAssignments, printExpr, printTokens, schemaSQL, usesQualifiedRef, joinStatements,
   type Node, type Style,
 } from "./raTestGen";
 
@@ -71,7 +71,7 @@ function programText(assignments: [string, Node][], result: Node, style: Style, 
   if (last && result.k === "var" && result.name === last[0] && rand.chance(0.5)) {
     return stmts.join(end);
   }
-  return [...stmts, printExpr(result, style, sep)].join(end);
+  return joinStatements([...stmts, printExpr(result, style, sep)], end);
 }
 
 const ENGINES = [
@@ -140,6 +140,8 @@ describe.each(ENGINES)("generated expressions on $name match the reference evalu
       // x ← child; x ← op(x): the final step reads the previous version of x
       const child = node.k === "bin" ? node.l : node.r;
       const step: Node = node.k === "bin" ? { ...node, l: { k: "var", name: "x" } } : { ...node, r: { k: "var", name: "x" } } as Node;
+      // After x ← child the relation is called x, so child's own names no longer qualify its columns
+      if (step.k === "select" && usesQualifiedRef(step)) continue;
       const input = programText([["x", child], ["x", step]], { k: "var", name: "x" }, rand.pick(STYLES), rand);
       try {
         const got = await runOn(engine, input, node);

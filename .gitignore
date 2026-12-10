@@ -51,3 +51,10 @@ data/oracle.json
 
 public/dist
 tsconfig.tsbuildinfo
+
+# LemmaScript merge state
+*.dfy.base
+*.dfy.merged
+
+# formal lake
+formal

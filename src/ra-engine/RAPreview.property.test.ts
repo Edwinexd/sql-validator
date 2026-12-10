@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { renderRAPreview } from "./RAPreview";
 import { highlightRA } from "./raHighlight";
 import { BINARY_KEYWORDS, UNARY_KEYWORDS, normalizeRA } from "./raShared";
-import { ExprGen, Rand, STYLES, printExpr, extractAssignments, type Node, type Style } from "./raTestGen";
+import { ExprGen, Rand, STYLES, printExpr, extractAssignments, joinStatements, type Node, type Style } from "./raTestGen";
 
 const SPACES = [" ", "  ", "\t", " ", " \t "];
 const LAYOUT = [...SPACES, "\n", " \n  ", "\n\t"];
@@ -47,7 +47,7 @@ function words(text: string): string[] {
 function program(node: Node, style: Style, rand: Rand, sep: () => string): string {
   const { assignments, result } = extractAssignments(node, rand, 0.3);
   const stmts = assignments.map(([name, expr]) => `${name} ← ${printExpr(expr, style, sep)}`);
-  return [...stmts, printExpr(result, style, sep)].join(rand.pick(["\n", ";\n", "; "]));
+  return joinStatements([...stmts, printExpr(result, style, sep)], rand.pick(["\n", ";\n", "; "]));
 }
 
 interface Case { style: Style; code: string; reference: string }

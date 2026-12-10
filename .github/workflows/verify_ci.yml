@@ -1,0 +1,34 @@
+name: Verified RA core CI
+
+on:
+  push:
+    paths:
+      - "src/ra-engine/core/**"
+      - "lemmascript.json"
+      - "LemmaScript-files.txt"
+      - "package-lock.json"
+      - ".github/workflows/verify_ci.yml"
+  pull_request:
+    paths:
+      - "src/ra-engine/core/**"
+      - "lemmascript.json"
+      - "LemmaScript-files.txt"
+      - "package-lock.json"
+      - ".github/workflows/verify_ci.yml"
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install modules
+        run: npm ci
+      - name: Install Dafny 4.11.0
+        run: |
+          curl -sSfL -o /tmp/dafny.zip https://github.com/dafny-lang/dafny/releases/download/v4.11.0/dafny-4.11.0-x64-ubuntu-22.04.zip
+          unzip -q /tmp/dafny.zip -d "$HOME"
+          echo "$HOME/dafny" >> "$GITHUB_PATH"
+      - name: Verify the core (every file in LemmaScript-files.txt)
+        run: npx lsc check --backend=dafny --slow
+      - name: The generated Dafny matches the TypeScript
+        run: git diff --exit-code -- src/ra-engine/core

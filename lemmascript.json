@@ -1,0 +1,21 @@
+{
+  "string-semantics": "javascript-utf16",
+  "dafny-library": "local",
+  "proof-files": {
+    "src/ra-engine/core/engine.ts": [
+      "src/ra-engine/core/engine.proof.dfy",
+      "src/ra-engine/core/spec.dfy",
+      "src/ra-engine/core/checker.proof.dfy",
+      "src/ra-engine/core/spec.examples.dfy"
+    ],
+    "src/ra-engine/core/parser.ts": [
+      "src/ra-engine/core/parser.spec.dfy",
+      "src/ra-engine/core/parser.proof.dfy",
+      "src/ra-engine/core/parser.complete.dfy"
+    ],
+    "src/ra-engine/core/lexer.ts": [
+      "src/ra-engine/core/lexer.spec.dfy",
+      "src/ra-engine/core/lexer.proof.dfy"
+    ]
+  }
+}

@@ -73,12 +73,12 @@ const RAReference = () => {
                   </tr>
                   <tr className="border-b dark:border-slate-700">
                     <td className="py-1.5 pr-3">γ / gamma</td>
-                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">γ city; COUNT(id) (R)<br />city γ COUNT(id) (R)<br />γ COUNT(*) (R)</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">γ city (R)<br />γ city; COUNT(id) AS n (R)<br />city γ COUNT(id) (R)<br />γ COUNT(*) (R)</td>
                     <td className="py-1.5 font-sans">{t("raDescGroup")}</td>
                   </tr>
                   <tr className="border-b dark:border-slate-700">
                     <td className="py-1.5 pr-3">τ / tau</td>
-                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">τ name (R)</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">τ name (R)<br />τ age desc, name (R)</td>
                     <td className="py-1.5 font-sans">{t("raDescSort")}</td>
                   </tr>
                   <tr>
@@ -132,13 +132,39 @@ const RAReference = () => {
                     <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">R − S</td>
                     <td className="py-1.5 font-sans">{t("raDescMinus")}</td>
                   </tr>
-                  <tr>
+                  <tr className="border-b dark:border-slate-700">
                     <td className="py-1.5 pr-3">÷ / divide</td>
                     <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">R ÷ S</td>
                     <td className="py-1.5 font-sans">{t("raDescDivide")}</td>
                   </tr>
+                  <tr className="border-b dark:border-slate-700">
+                    <td className="py-1.5 pr-3">⟕ ⟖ ⟗ / leftjoin, rightjoin, fulljoin</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">R ⟕ R.id = S.id S</td>
+                    <td className="py-1.5 font-sans">{t("raDescOuterJoin")}</td>
+                  </tr>
+                  <tr className="border-b dark:border-slate-700">
+                    <td className="py-1.5 pr-3">⋉ ⋊ / leftsemijoin, rightsemijoin</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">R ⋉ S</td>
+                    <td className="py-1.5 font-sans">{t("raDescSemiJoin")}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-1.5 pr-3">▷ / antijoin</td>
+                    <td className="py-1.5 pr-3 text-purple-600 dark:text-purple-400">R ▷ S</td>
+                    <td className="py-1.5 font-sans">{t("raDescAntiJoin")}</td>
+                  </tr>
                 </tbody>
               </table>
+            </section>
+
+            {/* Results and column names */}
+            <section>
+              <h3 className="font-semibold text-base mb-2">{t("raResults")}</h3>
+              <div className="font-mono text-xs bg-slate-50 dark:bg-slate-800 rounded-md p-3 space-y-1.5">
+                <p>{OP("π")} id, Person.name (Person {OP("⋈")} Student)</p>
+                <p>{OP("π")} Person.id, name (Person {OP("⋈")} Person.id = Student.id Student)</p>
+                <p className="font-sans text-gray-500 text-xs">{t("raNoteQualify")}</p>
+                <p className="font-sans text-gray-500 text-xs">{t("raNoteSets")}</p>
+              </div>
             </section>
 
             {/* Assignment */}
@@ -159,9 +185,10 @@ const RAReference = () => {
                 <p>{OP("σ")}{"{cond}"}(R) <span className="font-sans text-gray-500">{t("raNoteCurly")}</span></p>
                 <p>{OP("σ")}{"_{cond}"}(R) <span className="font-sans text-gray-500">{t("raNoteLaTeX")}</span></p>
                 <p>{OP("π")} cols {OP("σ")} cond R <span className="font-sans text-gray-500">{t("raNoteChain")}</span></p>
+                <p>-- text <span className="font-sans text-gray-500">{t("raNoteComment")}</span></p>
                 <p className="font-sans text-gray-500 pt-1">{t("raNotePaste")}</p>
               </div>
-              <p className="mt-2 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 px-3 py-2">{t("raNoteHandIn")}</p>
+              <p className="mt-2 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/30 px-3 py-2">{t("raNoteRender")}</p>
             </section>
 
             {/* Conditions */}

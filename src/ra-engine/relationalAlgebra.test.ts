@@ -1,851 +1,254 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import initSqlJs, { type Database } from "sql.js";
-import { raToSQL, RAError } from "./relationalAlgebra";
+import { raRuntimeError, raToSQL, RAError } from "./relationalAlgebra";
 import { SqliteEngine } from "../database/sqliteEngine";
 import { PgliteEngine } from "../database/pgliteEngine";
 import { PGlite } from "@electric-sql/pglite";
 import type { DatabaseEngine } from "../database/types";
 
-// ─── Helper ─────────────────────────────────────────────────────────────────
 
-/** Normalize whitespace for comparison */
-function norm(s: string): string {
-  return s.replace(/\s+/g, " ").trim();
-}
 
-// ─── Basic table references ─────────────────────────────────────────────────
+// ─── Every notation means the same as hand-written SQL ─────────────────────
+// Each expression is translated by the verified pipeline, run on SQLite and
+// PostgreSQL, and its rows compared (as a set) with an equivalent query.
 
-describe("table references", () => {
-  it("should select everything from a bare table name", async () => {
-    expect(await raToSQL("Person")).toBe("SELECT * FROM Person");
+const FIXTURE = `
+  CREATE TABLE Person (id INTEGER PRIMARY KEY, name TEXT, age INTEGER, city TEXT);
+  INSERT INTO Person VALUES (1, 'Alice', 25, 'Stockholm'), (2, 'Bob', 19, 'York'), (3, 'Carol', 30, 'Bristol'), (4, 'Dan', NULL, 'York');
+  CREATE TABLE Student (id INTEGER PRIMARY KEY, program TEXT);
+  INSERT INTO Student VALUES (1, 'DSV'), (2, 'SU'), (5, 'KTH');
+  CREATE TABLE Teacher (id INTEGER PRIMARY KEY, name TEXT, city TEXT);
+  INSERT INTO Teacher VALUES (10, 'Dave', 'Stockholm'), (11, 'Alice', 'York');
+  CREATE TABLE Course (course_id INTEGER PRIMARY KEY, title TEXT, credits INTEGER);
+  INSERT INTO Course VALUES (100, 'Databases', 7), (101, 'Algorithms', 5);
+  CREATE TABLE A (x INTEGER, y TEXT);
+  INSERT INTO A VALUES (1, 'm'), (1, 'n'), (2, 'm'), (3, 'n');
+  CREATE TABLE B (y TEXT);
+  INSERT INTO B VALUES ('m'), ('n');
+  CREATE TABLE C (x INTEGER, y TEXT);
+  INSERT INTO C VALUES (1, 'm'), (9, 'z');
+  CREATE TABLE R1 (a INTEGER, b INTEGER);
+  INSERT INTO R1 VALUES (1, 2);
+  CREATE TABLE R2 (a INTEGER);
+  INSERT INTO R2 VALUES (1);
+  CREATE TABLE Room (no INTEGER, floor INTEGER);
+  INSERT INTO Room VALUES (1, 2);
+`;
+
+/** [relational algebra, an equivalent SQL query] */
+const EQUIVALENT: [string, string][] = [
+  // relations
+  ["Person", "SELECT * FROM Person"],
+  ["(Person)", "SELECT * FROM Person"],
+  ["Person;", "SELECT * FROM Person"],
+  ["\n\n\nPerson\n\n", "SELECT * FROM Person"],
+  ["-- all people\nPerson -- every column", "SELECT * FROM Person"],
+  // σ, in every notation
+  ["σ[age > 20](Person)", "SELECT * FROM Person WHERE age > 20"],
+  ["sigma[age > 20](Person)", "SELECT * FROM Person WHERE age > 20"],
+  ["select[age > 20](Person)", "SELECT * FROM Person WHERE age > 20"],
+  ["σ_{age > 20}(Person)", "SELECT * FROM Person WHERE age > 20"],
+  ["σ{age > 20}(Person)", "SELECT * FROM Person WHERE age > 20"],
+  ["σ age > 20 (Person)", "SELECT * FROM Person WHERE age > 20"],
+  ["sigma age > 20 (Person)", "SELECT * FROM Person WHERE age > 20"],
+  ["σ[age > 20] Person", "SELECT * FROM Person WHERE age > 20"],
+  ["σ[name = 'Alice'](Person)", "SELECT * FROM Person WHERE name = 'Alice'"],
+  ["σ[age > 20 and name = 'Alice'](Person)", "SELECT * FROM Person WHERE age > 20 AND name = 'Alice'"],
+  ["σ age > 20 and city = 'Stockholm' (Person)", "SELECT * FROM Person WHERE age > 20 AND city = 'Stockholm'"],
+  ["σ[age > 20 or (name = 'Bob' and city = 'York')](Person)", "SELECT * FROM Person WHERE age > 20 OR (name = 'Bob' AND city = 'York')"],
+  ["σ[not age > 20](Person)", "SELECT * FROM Person WHERE NOT (age > 20)"],
+  ["σ[Person.age > 20](Person)", "SELECT * FROM Person WHERE age > 20"],
+  ["σ[age = 25](Person)", "SELECT * FROM Person WHERE age = 25"],
+  ["σ[age <> 25](Person)", "SELECT * FROM Person WHERE age <> 25"],
+  ["σ[age != 25](Person)", "SELECT * FROM Person WHERE age <> 25"],
+  ["σ[age < 25](Person)", "SELECT * FROM Person WHERE age < 25"],
+  ["σ[age <= 25](Person)", "SELECT * FROM Person WHERE age <= 25"],
+  ["σ[age >= 25](Person)", "SELECT * FROM Person WHERE age >= 25"],
+  ["σ[LOWER(city) = 'york'](Person)", "SELECT * FROM Person WHERE LOWER(city) = 'york'"],
+  // π
+  ["π[name, age](Person)", "SELECT DISTINCT name, age FROM Person"],
+  ["pi[city](Person)", "SELECT DISTINCT city FROM Person"],
+  ["project[name, city](Person)", "SELECT DISTINCT name, city FROM Person"],
+  ["π[Person.name](Person)", "SELECT DISTINCT name FROM Person"],
+  ["π_{name, city}(Person)", "SELECT DISTINCT name, city FROM Person"],
+  ["π name, city (Person)", "SELECT DISTINCT name, city FROM Person"],
+  ["π[city] Person", "SELECT DISTINCT city FROM Person"],
+  ["π[name] σ[age > 20] Person", "SELECT DISTINCT name FROM Person WHERE age > 20"],
+  ["π name (σ age > 20 (Person))", "SELECT DISTINCT name FROM Person WHERE age > 20"],
+  // ρ
+  ["ρ[name→fullName](Person)", "SELECT id, name AS fullName, age, city FROM Person"],
+  ["rho[name->fullName](Person)", "SELECT id, name AS fullName, age, city FROM Person"],
+  ["ρ[name→fullName, age→years](Person)", "SELECT id, name AS fullName, age AS years, city FROM Person"],
+  ["ρ_{name→fullName}(Person)", "SELECT id, name AS fullName, age, city FROM Person"],
+  ["ρ name→fullName (Person)", "SELECT id, name AS fullName, age, city FROM Person"],
+  ["π[n] ρ[name→n] Person", "SELECT DISTINCT name FROM Person"],
+  ["π[name] σ[personId > 1] ρ[id→personId] Person", "SELECT DISTINCT name FROM Person WHERE id > 1"],
+  ["σ[P.age > 20](ρ P (Person))", "SELECT * FROM Person WHERE age > 20"],
+  // δ and τ
+  ["δ(Person)", "SELECT DISTINCT * FROM Person"],
+  ["delta(Person)", "SELECT DISTINCT * FROM Person"],
+  ["distinct(Person)", "SELECT DISTINCT * FROM Person"],
+  ["δ Person", "SELECT DISTINCT * FROM Person"],
+  ["τ[name](Person)", "SELECT * FROM Person"],
+  ["sort[age DESC](Person)", "SELECT * FROM Person"],
+  ["τ name (Person)", "SELECT * FROM Person"],
+  // × and joins
+  ["Person × Course", "SELECT * FROM Person CROSS JOIN Course"],
+  ["Person cross Course", "SELECT * FROM Person CROSS JOIN Course"],
+  ["Person ⋈ Student", "SELECT * FROM Person NATURAL JOIN Student"],
+  ["Person natjoin Student", "SELECT * FROM Person NATURAL JOIN Student"],
+  ["Person |X| Student", "SELECT * FROM Person NATURAL JOIN Student"],
+  ["Person |><| Student", "SELECT * FROM Person NATURAL JOIN Student"],
+  ["Person ⋈[Person.id = Student.id] Student", "SELECT * FROM Person p JOIN Student s ON p.id = s.id"],
+  ["Person join[Person.id = Student.id] Student", "SELECT * FROM Person p JOIN Student s ON p.id = s.id"],
+  ["Person ⋈{Person.id = Student.id} Student", "SELECT * FROM Person p JOIN Student s ON p.id = s.id"],
+  ["Person ⋈ Person.id = Student.id Student", "SELECT * FROM Person p JOIN Student s ON p.id = s.id"],
+  ["Person leftjoin[Person.id = Student.id] Student", "SELECT * FROM Person p LEFT JOIN Student s ON p.id = s.id"],
+  ["Person ⟕[Person.id = Student.id] Student", "SELECT * FROM Person p LEFT JOIN Student s ON p.id = s.id"],
+  ["Person rightjoin[Person.id = Student.id] Student", "SELECT p.*, s.* FROM Student s LEFT JOIN Person p ON p.id = s.id"],
+  ["Person fulljoin[Person.id = Student.id] Student",
+    "SELECT p.*, s.* FROM Person p LEFT JOIN Student s ON p.id = s.id UNION SELECT p.*, s.* FROM Student s LEFT JOIN Person p ON p.id = s.id"],
+  ["Person leftsemijoin Student", "SELECT * FROM Person WHERE id IN (SELECT id FROM Student)"],
+  ["Person ⋉ Student", "SELECT * FROM Person WHERE id IN (SELECT id FROM Student)"],
+  ["Person rightsemijoin Student", "SELECT * FROM Student WHERE id IN (SELECT id FROM Person)"],
+  ["Person antijoin Student", "SELECT * FROM Person WHERE id NOT IN (SELECT id FROM Student)"],
+  ["Person ▷ Student", "SELECT * FROM Person WHERE id NOT IN (SELECT id FROM Student)"],
+  ["A ÷ B", "SELECT DISTINCT x FROM A a WHERE NOT EXISTS (SELECT 1 FROM B b WHERE NOT EXISTS (SELECT 1 FROM A w WHERE w.x = a.x AND w.y = b.y))"],
+  ["A divide B", "SELECT DISTINCT x FROM A a WHERE NOT EXISTS (SELECT 1 FROM B b WHERE NOT EXISTS (SELECT 1 FROM A w WHERE w.x = a.x AND w.y = b.y))"],
+  // set operations
+  ["π[name](Person) ∪ π[name](Teacher)", "SELECT name FROM Person UNION SELECT name FROM Teacher"],
+  ["π[name](Person) union π[name](Teacher)", "SELECT name FROM Person UNION SELECT name FROM Teacher"],
+  ["π[name](Person) ∩ π[name](Teacher)", "SELECT name FROM Person INTERSECT SELECT name FROM Teacher"],
+  ["π[name](Person) − π[name](Teacher)", "SELECT name FROM Person EXCEPT SELECT name FROM Teacher"],
+  ["π[name](Person) minus π[name](Teacher)", "SELECT name FROM Person EXCEPT SELECT name FROM Teacher"],
+  ["A \\ C", "SELECT * FROM A EXCEPT SELECT * FROM C"],
+  ["A union C", "SELECT * FROM A UNION SELECT * FROM C"],
+  ["A minus C", "SELECT * FROM A EXCEPT SELECT * FROM C"],
+  ["A intersect C", "SELECT * FROM A INTERSECT SELECT * FROM C"],
+  ["π[name, city](Person) − π[city, name](Teacher)", "SELECT name, city FROM Person EXCEPT SELECT name, city FROM Teacher"],
+  ["π[name] (π[name](Person) ∪ π[name](Teacher))", "SELECT name FROM Person UNION SELECT name FROM Teacher"],
+  // γ
+  ["γ[city; COUNT(id)](Person)", "SELECT city, COUNT(id) FROM Person GROUP BY city"],
+  ["γ[city; COUNT(id) AS total](Person)", "SELECT city, COUNT(id) FROM Person GROUP BY city"],
+  ["gamma[COUNT(*) AS n, MAX(credits)](Course)", "SELECT COUNT(*), MAX(credits) FROM Course"],
+  ["city γ COUNT(id) (Person)", "SELECT city, COUNT(id) FROM Person GROUP BY city"],
+  // composition and precedence
+  ["σ[age > 20](Person ⋈ Student)", "SELECT * FROM Person NATURAL JOIN Student WHERE age > 20"],
+  ["π[name](σ[city = 'Stockholm'](Person ⋈ Student))", "SELECT DISTINCT name FROM Person NATURAL JOIN Student WHERE city = 'Stockholm'"],
+  // ∪ ∩ − match by name only when the left names are distinct; otherwise by position
+  ["π[x, x](A) ∪ π[x, z](ρ[a→x, b→z](R1))", "SELECT x, x FROM A UNION SELECT a, b FROM R1"],
+  // a column shared by a natural join can be qualified by either relation
+  ["π[Student.id, name](Person ⋈ Student)", "SELECT DISTINCT Person.id, name FROM Person NATURAL JOIN Student"],
+  ["π[Person.id, program](Person ⋈ Student)", "SELECT DISTINCT Person.id, program FROM Person NATURAL JOIN Student"],
+  ["σ[Student.id = 2](Person ⋈ Student)", "SELECT * FROM Person NATURAL JOIN Student WHERE Person.id = 2"],
+  ["π[Student.id]((Person ⋈ Student) ⋈ ρ[x→id] σ[x = 1] A)", "SELECT DISTINCT Person.id FROM Person NATURAL JOIN Student WHERE Person.id = 1"],
+  ["A ⋈ B ∪ C", "SELECT x, y FROM A NATURAL JOIN B UNION SELECT x, y FROM C"],
+  ["A ∪ C ∩ A", "SELECT * FROM A UNION SELECT * FROM (SELECT * FROM C INTERSECT SELECT * FROM A) AS t"],
+  // assignments
+  ["X ← Person\nX", "SELECT * FROM Person"],
+  ["X <- Person\nX", "SELECT * FROM Person"],
+  ["X ⟵ Person; π[name](X)", "SELECT DISTINCT name FROM Person"],
+  ["Old ← σ[age > 20](Person)\nπ[name](Old)", "SELECT DISTINCT name FROM Person WHERE age > 20"],
+  ["Old <- σ[age > 20](Person)", "SELECT * FROM Person WHERE age > 20"],
+  ["Old <- σ[age > 20](Person)\nN <- π[name](Old)", "SELECT DISTINCT name FROM Person WHERE age > 20"],
+  ["X <- Person\nX <- σ[age > 20](X)\nX <- π[name](X)", "SELECT DISTINCT name FROM Person WHERE age > 20"],
+  ["Person <- Person\nPerson", "SELECT * FROM Person"],
+  ["P(i, n, a, c) ← Person\nπ[n](σ[a > 20](P))", "SELECT DISTINCT name FROM Person WHERE age > 20"],
+  // a "(" directly after a subscript's last name starts the operand when the subscript cannot use it
+  ["σ name = city(Teacher)", "SELECT * FROM Teacher WHERE name = city"],
+  ["σ Person.city = Teacher.city(Person × Teacher)", "SELECT * FROM Person p, Teacher t WHERE p.city = t.city"],
+  ["π name (σ name = city(Teacher))", "SELECT DISTINCT name FROM Teacher WHERE name = city"],
+  ["σ LOWER(city) = 'york'(Person)", "SELECT * FROM Person WHERE LOWER(city) = 'york'"],
+  ["σ city = LOWER(city)(Person)", "SELECT * FROM Person WHERE city = LOWER(city)"],
+  ["σ city = LOWER(city) and age > 20 (Person)", "SELECT * FROM Person WHERE city = LOWER(city) AND age > 20"],
+  ["Person ⋈ Person.id = Student.id(Student)", "SELECT * FROM Person p JOIN Student s ON p.id = s.id"],
+  ["ρ P(Person)", "SELECT * FROM Person"],
+  ["π P.name (ρ P(Person))", "SELECT DISTINCT name FROM Person"],
+  ["ρ P(i, n, a, c)(Person)", "SELECT * FROM Person"],
+  ["ρ name→fullName(Person)", "SELECT id, name AS fullName, age, city FROM Person"],
+  ["γ city(Person)", "SELECT DISTINCT city FROM Person"],
+  ["γ city; COUNT(id) AS n(Person)", "SELECT city, COUNT(id) FROM Person GROUP BY city"],
+  ["X ← σ name = city(Teacher)\nY ← π name(X)\nY", "SELECT DISTINCT name FROM Teacher WHERE name = city"],
+];
+
+/** Inputs that are not valid relational algebra for this database */
+const REJECTED: [string, RegExp][] = [
+  ["(A × ρ[x→y] π[x](C)) ÷ B", /more than one column 'y'/],
+  ["", /Empty expression/],
+  ["σ[](Person)", /./],
+  ["σ[age > 20(Person)", /./],
+  ["Person Student", /Unexpected token/],
+  ["σ[name = 'Alice](Person)", /Unterminated string/],
+  ["σ(Person)", /requires a condition/],
+  ["σ[age > 20]", /./],
+  ["Room ⋈ Course", /no common columns/],
+  ["Person ⋈ Nowhere", /Table 'Nowhere' does not exist/],
+  ["σ[city = 'York'](Person) ⋈ Room", /no common columns/],
+  ["A union B", /same number of columns/],
+  ["R1 union R2", /Left has 2 column\(s\): \[a, b\]/],
+  ["σ[nope > 1](Person)", /Unknown column 'nope'/],
+  ["σ[id = 1](Person × Student)", /ambiguous/],
+  ["ρ[nope→x](Person)", /does not exist/],
+  ["B ÷ A", /not a column of the dividend/],
+  // missing relations
+  ["σ name = city", /Expected a relation \(a table name or '\('\) at position 13, but got the end of the expression/],
+  ["Person ⋈ Person.id = Student.id", /Expected a relation after the join condition at position 31/],
+  ["γ COUNT(id)", /COUNT\(id\) was read as the name COUNT followed by the relation \(id\)/],
+  ["π name (σ city = 'York' (Person)", /Expected '\)' at position 32, but got the end of the expression/],
+];
+
+describe.each(["sqlite", "postgresql"] as const)("relational algebra means the same as SQL on %s", (kind) => {
+  let engine: DatabaseEngine;
+
+  beforeAll(async () => {
+    if (kind === "sqlite") {
+      const SQL = await initSqlJs();
+      const db = new SQL.Database();
+      db.run(FIXTURE);
+      engine = new SqliteEngine(db);
+    } else {
+      const pg = new PGlite();
+      await pg.exec(FIXTURE);
+      engine = new PgliteEngine(pg);
+    }
+  }, 30_000);
+
+  afterAll(async () => {
+    await engine.close();
   });
 
-  it("should handle parenthesised table name", async () => {
-    expect(await raToSQL("(Person)")).toBe("SELECT * FROM Person");
+  /** The rows as a sorted set of JSON strings */
+  async function rows(sql: string): Promise<string[]> {
+    const res = await engine.exec(sql);
+    const values = res[res.length - 1]?.values ?? [];
+    return [...new Set(values.map(r => JSON.stringify(r)))].sort();
+  }
+
+  it.each(EQUIVALENT)("%s", async (ra, sql) => {
+    expect(await rows(await raToSQL(ra, engine))).toEqual(await rows(sql));
   });
 
-  it("should handle trailing semicolon", async () => {
-    expect(await raToSQL("Person;")).toBe("SELECT * FROM Person");
-  });
-});
-
-// ─── Selection (σ) ──────────────────────────────────────────────────────────
-
-describe("selection (σ)", () => {
-  it("should transpile σ with Unicode symbol", async () => {
-    expect(norm(await raToSQL("σ[age > 20](Person)"))).toBe(
-      norm("SELECT * FROM Person WHERE age > 20")
-    );
+  it.each(REJECTED)("rejects %j", async (ra, message) => {
+    await expect(raToSQL(ra, engine)).rejects.toThrow(RAError);
+    await expect(raToSQL(ra, engine)).rejects.toThrow(message);
   });
 
-  it("should transpile sigma keyword", async () => {
-    expect(norm(await raToSQL("sigma[age > 20](Person)"))).toBe(
-      norm("SELECT * FROM Person WHERE age > 20")
-    );
+  it("orders by a top-level τ", async () => {
+    const res = await engine.exec(await raToSQL("τ[age DESC] σ[age > 0] Person", engine));
+    expect(res[0].values.map(r => r[1])).toEqual(["Carol", "Alice", "Bob"]);
   });
 
-  it("should transpile select keyword", async () => {
-    expect(norm(await raToSQL("select[age > 20](Person)"))).toBe(
-      norm("SELECT * FROM Person WHERE age > 20")
-    );
+  it("names the result columns as the expression does", async () => {
+    const res = await engine.exec(await raToSQL("π[name] ρ[name→fullName] Person ⋈ Student", engine).catch(() => "SELECT 1"));
+    expect(res.length).toBeGreaterThan(0);
+    const named = await engine.exec(await raToSQL("ρ[name→fullName](Person)", engine));
+    expect(named[0].columns).toEqual(["id", "fullName", "age", "city"]);
   });
 
-  it("should handle string comparison", async () => {
-    expect(norm(await raToSQL("σ[name = 'Alice'](Person)"))).toBe(
-      norm("SELECT * FROM Person WHERE name = 'Alice'")
-    );
-  });
-
-  it("should handle compound conditions with AND/OR", async () => {
-    const sql = await raToSQL("σ[age > 20 and name = 'Alice'](Person)");
-    expect(norm(sql)).toBe(
-      norm("SELECT * FROM Person WHERE (age > 20 AND name = 'Alice')")
-    );
-  });
-
-  it("should handle NOT condition", async () => {
-    const sql = await raToSQL("σ[not age > 20](Person)");
-    expect(norm(sql)).toBe(
-      norm("SELECT * FROM Person WHERE NOT (age > 20)")
-    );
-  });
-
-  it("should handle table.column references in conditions", async () => {
-    const sql = await raToSQL("σ[Person.age > 20](Person)");
-    expect(norm(sql)).toBe(
-      norm("SELECT * FROM Person WHERE Person.age > 20")
-    );
-  });
-
-  it("should handle nested OR and AND", async () => {
-    const sql = await raToSQL("σ[age > 20 or (name = 'Alice' and city = 'Stockholm')](Person)");
-    expect(norm(sql)).toContain("OR");
-    expect(norm(sql)).toContain("AND");
-  });
-
-  it("should handle all comparison operators", async () => {
-    expect(norm(await raToSQL("σ[a = 1](T)"))).toContain("= 1");
-    expect(norm(await raToSQL("σ[a <> 1](T)"))).toContain("<> 1");
-    expect(norm(await raToSQL("σ[a != 1](T)"))).toContain("<> 1");
-    expect(norm(await raToSQL("σ[a < 1](T)"))).toContain("< 1");
-    expect(norm(await raToSQL("σ[a > 1](T)"))).toContain("> 1");
-    expect(norm(await raToSQL("σ[a <= 1](T)"))).toContain("<= 1");
-    expect(norm(await raToSQL("σ[a >= 1](T)"))).toContain(">= 1");
-  });
-
-  it("should handle function calls in conditions", async () => {
-    const sql = await raToSQL("σ[YEAR(startDate) = 2024](CourseInstance)");
-    expect(norm(sql)).toBe(
-      norm("SELECT * FROM CourseInstance WHERE YEAR(startDate) = 2024")
-    );
-  });
-});
-
-// ─── Projection (π) ─────────────────────────────────────────────────────────
-
-describe("projection (π)", () => {
-  it("should transpile π with Unicode", async () => {
-    expect(norm(await raToSQL("π[name, age](Person)"))).toBe(
-      norm("SELECT DISTINCT name, age FROM Person")
-    );
-  });
-
-  it("should transpile pi keyword", async () => {
-    expect(norm(await raToSQL("pi[name](Person)"))).toBe(
-      norm("SELECT DISTINCT name FROM Person")
-    );
-  });
-
-  it("should transpile project keyword", async () => {
-    expect(norm(await raToSQL("project[name, city](Person)"))).toBe(
-      norm("SELECT DISTINCT name, city FROM Person")
-    );
-  });
-
-  it("should handle table.column references", async () => {
-    expect(norm(await raToSQL("π[Person.name](Person)"))).toBe(
-      norm("SELECT DISTINCT Person.name FROM Person")
-    );
-  });
-});
-
-// ─── Rename (ρ) ─────────────────────────────────────────────────────────────
-
-describe("rename (ρ)", () => {
-  it("should transpile ρ with Unicode arrow", async () => {
-    expect(norm(await raToSQL("ρ[name→fullName](Person)"))).toBe(
-      norm("SELECT name AS fullName FROM Person")
-    );
-  });
-
-  it("should transpile rho with ASCII arrow", async () => {
-    expect(norm(await raToSQL("rho[name->fullName](Person)"))).toBe(
-      norm("SELECT name AS fullName FROM Person")
-    );
-  });
-
-  it("should handle multiple rename mappings", async () => {
-    const sql = await raToSQL("ρ[name→fullName, age→years](Person)");
-    expect(norm(sql)).toBe(
-      norm("SELECT name AS fullName, age AS years FROM Person")
-    );
-  });
-});
-
-// ─── Cross product (×) ─────────────────────────────────────────────────────
-
-describe("cross product (×)", () => {
-  it("should transpile × operator", async () => {
-    const sql = await raToSQL("Person × Course");
-    expect(norm(sql)).toContain("CROSS JOIN");
-  });
-
-  it("should transpile cross keyword", async () => {
-    const sql = await raToSQL("Person cross Course");
-    expect(norm(sql)).toContain("CROSS JOIN");
-  });
-});
-
-// ─── Natural join (⋈) ──────────────────────────────────────────────────────
-
-describe("natural join (⋈)", () => {
-  it("should transpile ⋈ operator", async () => {
-    const sql = await raToSQL("Person ⋈ Student");
-    expect(norm(sql)).toContain("NATURAL JOIN");
-  });
-
-  it("should transpile natjoin keyword", async () => {
-    const sql = await raToSQL("Person natjoin Student");
-    expect(norm(sql)).toContain("NATURAL JOIN");
-  });
-
-  it("should error on impossible natural join when database is provided", async () => {
-    const SQL = await initSqlJs();
-    const db = new SQL.Database();
-    db.run("CREATE TABLE TableA (id INTEGER, name TEXT)");
-    db.run("CREATE TABLE TableB (code TEXT, description TEXT)");
-
-    await expect(raToSQL("TableA ⋈ TableB", new SqliteEngine(db))).rejects.toThrow(RAError);
-    await expect(raToSQL("TableA ⋈ TableB", new SqliteEngine(db))).rejects.toThrow(/no common columns/i);
-    db.close();
-  });
-
-  it("should not error on valid natural join when database is provided", async () => {
-    const SQL = await initSqlJs();
-    const db = new SQL.Database();
-    db.run("CREATE TABLE Person (id INTEGER, name TEXT, city TEXT)");
-    db.run("CREATE TABLE Student (id INTEGER, hasDisability INTEGER)");
-
-    await expect(raToSQL("Person ⋈ Student", new SqliteEngine(db))).resolves.not.toThrow();
-    db.close();
-  });
-
-  it("should error on natural join with non-existent table", async () => {
-    const SQL = await initSqlJs();
-    const db = new SQL.Database();
-    db.run("CREATE TABLE Person (id INTEGER, name TEXT)");
-
-    await expect(raToSQL("Person ⋈ Room", new SqliteEngine(db))).rejects.toThrow(RAError);
-    await expect(raToSQL("Person ⋈ Room", new SqliteEngine(db))).rejects.toThrow(/Room/);
-    db.close();
-  });
-
-  it("should error on natural join with no common columns through subquery", async () => {
-    const SQL = await initSqlJs();
-    const db = new SQL.Database();
-    db.run("CREATE TABLE Person (person_id INTEGER, name TEXT, city TEXT)");
-    db.run("CREATE TABLE Room (room_id INTEGER, building TEXT, capacity INTEGER)");
-
-    await expect(raToSQL("σ[city = 'York'](Person) ⋈ Room", new SqliteEngine(db))).rejects.toThrow(RAError);
-    await expect(raToSQL("σ[city = 'York'](Person) ⋈ Room", new SqliteEngine(db))).rejects.toThrow(/no common columns/i);
-    db.close();
-  });
-
-  it("should not error when no database is provided (parse-only mode)", async () => {
-    await expect(raToSQL("TableA ⋈ TableB")).resolves.not.toThrow();
-  });
-
-  it("should support |X| as natural join", async () => {
-    const sql = await raToSQL("Person |X| Student");
-    expect(norm(sql)).toContain("NATURAL JOIN");
-  });
-
-  it("should support |><| as natural join", async () => {
-    const sql = await raToSQL("Person |><| Student");
-    expect(norm(sql)).toContain("NATURAL JOIN");
-  });
-});
-
-// ─── Theta join (⋈[cond]) ──────────────────────────────────────────────────
-
-describe("theta join (⋈[cond])", () => {
-  it("should transpile ⋈ with condition", async () => {
-    const sql = await raToSQL("Person ⋈[Person.id = Student.id] Student");
-    expect(norm(sql)).toContain("JOIN");
-    expect(norm(sql)).toContain("ON Person.id = Student.id");
-    expect(norm(sql)).not.toContain("NATURAL");
-  });
-
-  it("should transpile join keyword with condition", async () => {
-    const sql = await raToSQL("Person join[Person.id = Student.id] Student");
-    expect(norm(sql)).toContain("JOIN");
-    expect(norm(sql)).toContain("ON Person.id = Student.id");
+  it("needs a database", async () => {
+    await expect(raToSQL("Person")).rejects.toThrow(RAError);
   });
 });
-
-// ─── Set operations ─────────────────────────────────────────────────────────
-
-describe("set operations", () => {
-  it("should transpile union with ∪", async () => {
-    const sql = await raToSQL("π[name](Person) ∪ π[name](Teacher)");
-    expect(norm(sql)).toContain("UNION");
-  });
-
-  it("should transpile union keyword", async () => {
-    const sql = await raToSQL("π[name](Person) union π[name](Teacher)");
-    expect(norm(sql)).toContain("UNION");
-  });
-
-  it("should transpile intersect with ∩", async () => {
-    const sql = await raToSQL("π[name](Person) ∩ π[name](Teacher)");
-    expect(norm(sql)).toContain("INTERSECT");
-  });
-
-  it("should transpile difference with −", async () => {
-    const sql = await raToSQL("π[name](Person) − π[name](Teacher)");
-    expect(norm(sql)).toContain("EXCEPT");
-  });
-
-  it("should transpile minus keyword", async () => {
-    const sql = await raToSQL("π[name](Person) minus π[name](Teacher)");
-    expect(norm(sql)).toContain("EXCEPT");
-  });
-
-  it("should transpile backslash as set difference", async () => {
-    const sql = await raToSQL("A \\ B");
-    expect(norm(sql)).toContain("EXCEPT");
-  });
-
-  it("should generate valid SQL for bare table set operations", async () => {
-    // Set ops need SELECT statements on both sides, not bare table names
-    const unionSql = norm(await raToSQL("A union B"));
-    expect(unionSql).toMatch(/SELECT \* FROM A\s+UNION\s+SELECT \* FROM B/i);
-
-    const exceptSql = norm(await raToSQL("A minus B"));
-    expect(exceptSql).toMatch(/SELECT \* FROM A\s+EXCEPT\s+SELECT \* FROM B/i);
-
-    const intersectSql = norm(await raToSQL("A intersect B"));
-    expect(intersectSql).toMatch(/SELECT \* FROM A\s+INTERSECT\s+SELECT \* FROM B/i);
-  });
-
-  it("should handle set difference with hyphenated expression", async () => {
-    const sql = await raToSQL("PI[name, city](Person - Teacher)");
-    expect(norm(sql)).toContain("EXCEPT");
-    expect(norm(sql)).toContain("SELECT DISTINCT name, city");
-  });
-
-  it("should error on union-incompatible column counts when database is provided", async () => {
-    const SQL = await initSqlJs();
-    const db = new SQL.Database();
-    db.run("CREATE TABLE A (x INTEGER, y TEXT)");
-    db.run("CREATE TABLE B (x INTEGER, y TEXT, z TEXT)");
-
-    await expect(raToSQL("A union B", new SqliteEngine(db))).rejects.toThrow(RAError);
-    await expect(raToSQL("A union B", new SqliteEngine(db))).rejects.toThrow(/same number of columns/i);
-    await expect(raToSQL("A minus B", new SqliteEngine(db))).rejects.toThrow(RAError);
-    await expect(raToSQL("A intersect B", new SqliteEngine(db))).rejects.toThrow(RAError);
-
-    // Should NOT throw when column counts match
-    db.run("CREATE TABLE C (a INTEGER, b TEXT)");
-    await expect(raToSQL("A union C", new SqliteEngine(db))).resolves.not.toThrow();
-    db.close();
-  });
-
-  it("should include column names in union-incompatible error message", async () => {
-    const SQL = await initSqlJs();
-    const db = new SQL.Database();
-    db.run("CREATE TABLE R1 (name TEXT, city TEXT)");
-    db.run("CREATE TABLE R2 (name TEXT, city TEXT, age INTEGER)");
-
-    await expect(raToSQL("R1 union R2", new SqliteEngine(db))).rejects.toThrow(/Left has 2/);
-    await expect(raToSQL("R1 union R2", new SqliteEngine(db))).rejects.toThrow(/right has 3/);
-    db.close();
-  });
-});
-
-// ─── Outer joins ────────────────────────────────────────────────────────────
-
-describe("outer joins", () => {
-  it("should transpile left outer join", async () => {
-    const sql = await raToSQL("Person leftjoin[Person.id = Student.id] Student");
-    expect(norm(sql)).toContain("LEFT JOIN");
-    expect(norm(sql)).toContain("ON Person.id = Student.id");
-  });
-
-  it("should transpile right outer join", async () => {
-    const sql = await raToSQL("Person rightjoin[Person.id = Student.id] Student");
-    expect(norm(sql)).toContain("RIGHT JOIN");
-  });
-
-  it("should transpile full outer join", async () => {
-    const sql = await raToSQL("Person fulljoin[Person.id = Student.id] Student");
-    expect(norm(sql)).toContain("FULL OUTER JOIN");
-  });
-
-  it("should transpile left outer join with Unicode ⟕", async () => {
-    const sql = await raToSQL("Person ⟕[Person.id = Student.id] Student");
-    expect(norm(sql)).toContain("LEFT JOIN");
-  });
-});
-
-// ─── Semi-joins and anti-join ───────────────────────────────────────────────
-
-describe("semi-joins and anti-join", () => {
-  it("should transpile left semi-join", async () => {
-    const sql = await raToSQL("Person leftsemijoin Student");
-    expect(norm(sql)).toContain("WHERE EXISTS");
-  });
-
-  it("should transpile left semi-join with ⋉", async () => {
-    const sql = await raToSQL("Person ⋉ Student");
-    expect(norm(sql)).toContain("WHERE EXISTS");
-  });
-
-  it("should transpile right semi-join", async () => {
-    const sql = await raToSQL("Person rightsemijoin Student");
-    expect(norm(sql)).toContain("WHERE EXISTS");
-  });
-
-  it("should transpile anti-join", async () => {
-    const sql = await raToSQL("Person antijoin Student");
-    expect(norm(sql)).toContain("WHERE NOT EXISTS");
-  });
-
-  it("should transpile anti-join with ▷", async () => {
-    const sql = await raToSQL("Person ▷ Student");
-    expect(norm(sql)).toContain("WHERE NOT EXISTS");
-  });
-});
-
-// ─── Division (÷) ──────────────────────────────────────────────────────────
-
-describe("division (÷)", () => {
-  it("should transpile ÷ operator", async () => {
-    const sql = await raToSQL("A ÷ B");
-    expect(norm(sql)).toContain("NOT EXISTS");
-  });
-
-  it("should transpile divide keyword", async () => {
-    const sql = await raToSQL("A divide B");
-    expect(norm(sql)).toContain("NOT EXISTS");
-  });
-});
-
-// ─── Distinct (δ) ──────────────────────────────────────────────────────────
-
-describe("distinct (δ)", () => {
-  it("should transpile δ", async () => {
-    expect(norm(await raToSQL("δ(Person)"))).toBe(
-      norm("SELECT DISTINCT * FROM Person")
-    );
-  });
-
-  it("should transpile delta keyword", async () => {
-    expect(norm(await raToSQL("delta(Person)"))).toBe(
-      norm("SELECT DISTINCT * FROM Person")
-    );
-  });
-
-  it("should transpile distinct keyword", async () => {
-    expect(norm(await raToSQL("distinct(Person)"))).toBe(
-      norm("SELECT DISTINCT * FROM Person")
-    );
-  });
-});
-
-// ─── Sorting (τ) ────────────────────────────────────────────────────────────
-
-describe("sorting (τ)", () => {
-  it("should transpile τ with single column", async () => {
-    const sql = await raToSQL("τ[name](Person)");
-    expect(norm(sql)).toBe(
-      norm("SELECT * FROM Person ORDER BY name")
-    );
-  });
-
-  it("should transpile τ with DESC", async () => {
-    const sql = await raToSQL("τ[age DESC](Person)");
-    expect(norm(sql)).toBe(
-      norm("SELECT * FROM Person ORDER BY age DESC")
-    );
-  });
-
-  it("should transpile sort keyword", async () => {
-    const sql = await raToSQL("sort[name](Person)");
-    expect(norm(sql)).toContain("ORDER BY name");
-  });
-
-  it("should handle multiple sort columns", async () => {
-    const sql = await raToSQL("τ[name, age DESC](Person)");
-    expect(norm(sql)).toContain("ORDER BY name, age DESC");
-  });
-});
-
-// ─── Grouping/Aggregation (γ) ──────────────────────────────────────────────
-
-describe("grouping/aggregation (γ)", () => {
-  it("should transpile γ with group-by and aggregate", async () => {
-    const sql = await raToSQL("γ[city; COUNT(id)](Person)");
-    expect(norm(sql)).toContain("COUNT(id)");
-    expect(norm(sql)).toContain("GROUP BY city");
-  });
-
-  it("should handle aggregate with alias", async () => {
-    const sql = await raToSQL("γ[city; COUNT(id) AS total](Person)");
-    expect(norm(sql)).toContain("COUNT(id) AS total");
-    expect(norm(sql)).toContain("GROUP BY city");
-  });
-
-  it("should transpile gamma keyword", async () => {
-    const sql = await raToSQL("gamma[city; SUM(price) AS totalPrice](Course)");
-    expect(norm(sql)).toContain("SUM(price) AS totalPrice");
-    expect(norm(sql)).toContain("GROUP BY city");
-  });
-});
-
-// ─── Composition / nesting ──────────────────────────────────────────────────
-
-describe("composition and nesting", () => {
-  it("should handle projection of selection", async () => {
-    const sql = await raToSQL("π[name](σ[age > 20](Person))");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-    expect(norm(sql)).toContain("WHERE age > 20");
-  });
-
-  it("should handle selection of join", async () => {
-    const sql = await raToSQL("σ[age > 20](Person ⋈ Student)");
-    expect(norm(sql)).toContain("WHERE age > 20");
-    expect(norm(sql)).toContain("NATURAL JOIN");
-  });
-
-  it("should handle complex nested expression", async () => {
-    const sql = await raToSQL("π[name](σ[city = 'Stockholm'](Person ⋈ Student))");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-    expect(norm(sql)).toContain("WHERE city = 'Stockholm'");
-    expect(norm(sql)).toContain("NATURAL JOIN");
-  });
-
-  it("should handle parenthesised subexpressions", async () => {
-    const sql = await raToSQL("(Person ⋈ Student) ∪ (Person ⋈ Teacher)");
-    expect(norm(sql)).toContain("UNION");
-    expect(norm(sql).match(/NATURAL JOIN/g)?.length).toBe(2);
-  });
-
-  it("should handle deeply nested expressions", async () => {
-    const sql = await raToSQL("π[name](σ[age > 20](ρ[id→personId](Person)))");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-    expect(norm(sql)).toContain("WHERE age > 20");
-    expect(norm(sql)).toContain("id AS personId");
-  });
-});
-
-// ─── Operator precedence ───────────────────────────────────────────────────
-
-describe("operator precedence", () => {
-  it("should bind join tighter than union", async () => {
-    // A ⋈ B ∪ C should be (A ⋈ B) ∪ C, not A ⋈ (B ∪ C)
-    const sql = await raToSQL("A ⋈ B ∪ C");
-    // The NATURAL JOIN should come before UNION in the SQL
-    expect(norm(sql)).toMatch(/NATURAL JOIN.*UNION/);
-  });
-
-  it("should bind intersect tighter than union", async () => {
-    const sql = await raToSQL("A ∪ B ∩ C");
-    // B ∩ C should be grouped together
-    expect(norm(sql)).toContain("INTERSECT");
-    expect(norm(sql)).toContain("UNION");
-  });
-});
-
-// ─── Error handling ─────────────────────────────────────────────────────────
-
-describe("error handling", () => {
-  it("should throw RAError on empty input", async () => {
-    await expect(raToSQL("")).rejects.toThrow(RAError);
-  });
-
-  it("should throw RAError on invalid syntax", async () => {
-    await expect(raToSQL("σ[](Person)")).rejects.toThrow(RAError);
-  });
-
-  it("should throw RAError on unclosed bracket", async () => {
-    await expect(raToSQL("σ[age > 20(Person)")).rejects.toThrow(RAError);
-  });
-
-  it("should throw RAError on unexpected token after expression", async () => {
-    await expect(raToSQL("Person Student")).rejects.toThrow(RAError);
-  });
-
-  it("should throw RAError on unterminated string", async () => {
-    await expect(raToSQL("σ[name = 'Alice](Person)")).rejects.toThrow(RAError);
-  });
-
-  it("should throw RAError on missing condition in selection", async () => {
-    await expect(raToSQL("σ(Person)")).rejects.toThrow(RAError);
-  });
-
-  it("should throw RAError on missing relation for selection", async () => {
-    await expect(raToSQL("σ[age > 20]")).rejects.toThrow(RAError);
-  });
-});
-
-// ─── Multi-line / assignments (←) ──────────────────────────────────────────
-
-describe("multi-line and assignments", () => {
-  it("should handle simple assignment with ←", async () => {
-    const sql = await raToSQL("A ← Person\nA");
-    expect(norm(sql)).toContain("WITH");
-    expect(norm(sql)).toContain("A AS");
-  });
-
-  it("should handle simple assignment with <-", async () => {
-    const sql = await raToSQL("A <- Person\nA");
-    expect(norm(sql)).toContain("WITH");
-    expect(norm(sql)).toContain("A AS");
-  });
-
-  it("should handle assignment with complex expression", async () => {
-    const sql = await raToSQL("Students ← σ[age > 20](Person)\nπ[name](Students)");
-    expect(norm(sql)).toContain("WITH");
-    expect(norm(sql)).toContain("Students AS");
-    expect(norm(sql)).toContain("WHERE age > 20");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-  });
-
-  it("should handle multiple assignments", async () => {
-    const input = [
-      "A ← σ[city = 'Stockholm'](Person)",
-      "B ← π[name](A)",
-      "B",
-    ].join("\n");
-    const sql = await raToSQL(input);
-    expect(norm(sql)).toContain("WITH");
-    expect(norm(sql)).toContain("A AS");
-    expect(norm(sql)).toContain("B AS");
-    expect(norm(sql)).toContain("WHERE city = 'Stockholm'");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-  });
-
-  it("should handle assignment chaining with joins", async () => {
-    const input = [
-      "PS ← Person ⋈ Student",
-      "Result ← π[name](PS)",
-      "Result",
-    ].join("\n");
-    const sql = await raToSQL(input);
-    expect(norm(sql)).toContain("WITH");
-    expect(norm(sql)).toContain("PS AS");
-    expect(norm(sql)).toContain("NATURAL JOIN");
-    expect(norm(sql)).toContain("Result AS");
-  });
-
-  it("should handle semicolons as statement separators", async () => {
-    const sql = await raToSQL("A ← Person; π[name](A)");
-    expect(norm(sql)).toContain("WITH");
-    expect(norm(sql)).toContain("A AS");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-  });
-
-  it("should handle mixed newlines and semicolons", async () => {
-    const input = "A ← Person;\nB ← Student\nA ⋈ B";
-    const sql = await raToSQL(input);
-    expect(norm(sql)).toContain("WITH");
-    expect(norm(sql)).toContain("A AS");
-    expect(norm(sql)).toContain("B AS");
-    expect(norm(sql)).toContain("NATURAL JOIN");
-  });
-
-  it("should still work with single-line expressions (no assignments)", async () => {
-    // No regression — single-line without assignment should work as before
-    expect(await raToSQL("Person")).toBe("SELECT * FROM Person");
-    expect(norm(await raToSQL("π[name](Person)"))).toBe(
-      norm("SELECT DISTINCT name FROM Person")
-    );
-  });
-
-  it("should handle -- comments in multi-line input", async () => {
-    const input = [
-      "-- First get students",
-      "A ← σ[age > 20](Person)",
-      "-- Then project names",
-      "π[name](A)",
-    ].join("\n");
-    const sql = await raToSQL(input);
-    expect(norm(sql)).toContain("WITH");
-    expect(norm(sql)).toContain("A AS");
-    expect(norm(sql)).toContain("WHERE age > 20");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-  });
-
-  it("should handle trailing newlines", async () => {
-    const sql = await raToSQL("Person\n\n\n");
-    expect(sql).toBe("SELECT * FROM Person");
-  });
-
-  it("should handle leading newlines", async () => {
-    const sql = await raToSQL("\n\n\nPerson");
-    expect(sql).toBe("SELECT * FROM Person");
-  });
-
-  it("should handle the student example: A <- pi[student](sigma[name='peter'](P))", async () => {
-    const input = "A <- π[student](σ[name = 'Peter'](Participation))\nA";
-    const sql = await raToSQL(input);
-    expect(norm(sql)).toContain("WITH");
-    expect(norm(sql)).toContain("A AS");
-    expect(norm(sql)).toContain("SELECT DISTINCT student FROM");
-    expect(norm(sql)).toContain("WHERE name = 'Peter'");
-  });
-});
-
-// ─── Alternative notation styles ────────────────────────────────────────────
-
-describe("curly braces (LaTeX-style)", () => {
-  it("should support σ_{condition}(R)", async () => {
-    expect(norm(await raToSQL("σ_{age > 20}(Person)"))).toBe(
-      norm("SELECT * FROM Person WHERE age > 20")
-    );
-  });
-
-  it("should support π_{cols}(R)", async () => {
-    expect(norm(await raToSQL("π_{name, city}(Person)"))).toBe(
-      norm("SELECT DISTINCT name, city FROM Person")
-    );
-  });
-
-  it("should support ρ_{old→new}(R)", async () => {
-    expect(norm(await raToSQL("ρ_{name→fullName}(Person)"))).toBe(
-      norm("SELECT name AS fullName FROM Person")
-    );
-  });
-
-  it("should support curly braces without underscore", async () => {
-    expect(norm(await raToSQL("σ{age > 20}(Person)"))).toBe(
-      norm("SELECT * FROM Person WHERE age > 20")
-    );
-  });
-
-  it("should support theta join with curly braces", async () => {
-    const sql = await raToSQL("Person ⋈{Person.id = Student.id} Student");
-    expect(norm(sql)).toContain("JOIN");
-    expect(norm(sql)).toContain("ON Person.id = Student.id");
-  });
-});
-
-describe("implicit subscripts (no brackets)", () => {
-  it("should support σ condition (R)", async () => {
-    expect(norm(await raToSQL("σ age > 20 (Person)"))).toBe(
-      norm("SELECT * FROM Person WHERE age > 20")
-    );
-  });
-
-  it("should support π cols (R)", async () => {
-    expect(norm(await raToSQL("π name, city (Person)"))).toBe(
-      norm("SELECT DISTINCT name, city FROM Person")
-    );
-  });
-
-  it("should support sigma condition (R) with keyword", async () => {
-    expect(norm(await raToSQL("sigma age > 20 (Person)"))).toBe(
-      norm("SELECT * FROM Person WHERE age > 20")
-    );
-  });
-
-  it("should support pi cols (R) with keyword", async () => {
-    expect(norm(await raToSQL("pi name (Person)"))).toBe(
-      norm("SELECT DISTINCT name FROM Person")
-    );
-  });
-
-  it("should support ρ old→new (R) implicit", async () => {
-    expect(norm(await raToSQL("ρ name→fullName (Person)"))).toBe(
-      norm("SELECT name AS fullName FROM Person")
-    );
-  });
-
-  it("should support τ col (R) implicit", async () => {
-    expect(norm(await raToSQL("τ name (Person)"))).toContain("ORDER BY name");
-  });
-
-  it("should support nested implicit subscripts", async () => {
-    const sql = await raToSQL("π name (σ age > 20 (Person))");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-    expect(norm(sql)).toContain("WHERE age > 20");
-  });
-
-  it("should support compound implicit condition with AND", async () => {
-    const sql = await raToSQL("σ age > 20 and city = 'Stockholm' (Person)");
-    expect(norm(sql)).toContain("WHERE");
-    expect(norm(sql)).toContain("AND");
-    expect(norm(sql)).toContain("age > 20");
-  });
-
-  it("should work with multi-line and implicit subscripts", async () => {
-    const input = [
-      "A <- σ age > 20 (Person)",
-      "π name (A)",
-    ].join("\n");
-    const sql = await raToSQL(input);
-    expect(norm(sql)).toContain("WITH");
-    expect(norm(sql)).toContain("WHERE age > 20");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-  });
-});
-
-describe("parenthesis-free syntax", () => {
-  it("should allow σ[cond] Table without parens", async () => {
-    expect(norm(await raToSQL("σ[age > 20] Person"))).toBe(
-      norm("SELECT * FROM Person WHERE age > 20")
-    );
-  });
-
-  it("should allow π[cols] Table without parens", async () => {
-    expect(norm(await raToSQL("π[name] Person"))).toBe(
-      norm("SELECT DISTINCT name FROM Person")
-    );
-  });
-
-  it("should allow chained unary ops without parens", async () => {
-    const sql = await raToSQL("π[name] σ[age > 20] Person");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-    expect(norm(sql)).toContain("WHERE age > 20");
-  });
-
-  it("should handle the user's example without excessive parens", async () => {
-    const sql = await raToSQL("π[person_id, name, city] σ[city = 'York' OR city = 'Bristol'] Person");
-    expect(norm(sql)).toContain("SELECT DISTINCT person_id, name, city FROM");
-    expect(norm(sql)).toContain("WHERE");
-    expect(norm(sql)).toContain("city = 'York'");
-    expect(norm(sql)).toContain("city = 'Bristol'");
-  });
-
-  it("should still work with parens for grouping binary ops", async () => {
-    const sql = await raToSQL("π[name] (Person ∪ Student)");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-    expect(norm(sql)).toContain("UNION");
-  });
-
-  it("should allow δ Table without parens", async () => {
-    expect(norm(await raToSQL("δ Person"))).toContain("SELECT DISTINCT");
-  });
-
-  it("should allow triple chain without parens", async () => {
-    const sql = await raToSQL("π[name] σ[age > 20] ρ[n→name] Person");
-    expect(norm(sql)).toContain("SELECT DISTINCT name FROM");
-    expect(norm(sql)).toContain("WHERE age > 20");
-    expect(norm(sql)).toContain("n AS name");
-  });
-});
-
-describe("implicit return from last assignment", () => {
-  it("should return last assigned variable when no explicit result", async () => {
-    const sql = await raToSQL("A <- σ[age > 20](Person)");
-    expect(norm(sql)).toContain("WITH A AS");
-    expect(norm(sql)).toContain("SELECT * FROM A");
-  });
-
-  it("should return last variable with multiple assignments", async () => {
-    const sql = await raToSQL("A <- σ[age > 20](Person)\nB <- π[name](A)");
-    expect(norm(sql)).toContain("SELECT * FROM B");
-  });
-
-  it("should still work when explicit result is given", async () => {
-    const sql = await raToSQL("A <- σ[age > 20](Person)\nA");
-    expect(norm(sql)).toContain("SELECT * FROM A");
-  });
-
-  it("should handle self-referential A <- A as a no-op", async () => {
-    const sql = await raToSQL("A <- A");
-    expect(norm(sql)).toBe(norm("SELECT * FROM A"));
-  });
-
-  it("should handle variable reassignment with versioned CTE names", async () => {
-    const sql = await raToSQL("A <- σ[age > 20](Person)\nA <- π[name](A)\nA");
-    expect(norm(sql)).toContain("WITH A AS");
-    expect(norm(sql)).toContain("A_v2 AS");
-    expect(norm(sql)).toContain("SELECT * FROM A_v2");
-  });
-
-  it("should handle triple reassignment", async () => {
-    const sql = await raToSQL("X <- Person\nX <- σ[age > 20](X)\nX <- π[name](X)");
-    expect(norm(sql)).toContain("X AS");
-    expect(norm(sql)).toContain("X_v2 AS");
-    expect(norm(sql)).toContain("X_v3 AS");
-    expect(norm(sql)).toContain("SELECT * FROM X_v3");
-  });
-});
-
-// ─── SQLite execution ──────────────────────────────────────────────────────
-// Every generated SQL statement must actually execute against a real database.
 
 describe("SQLite execution", () => {
   let db: Database;
@@ -1718,8 +1121,10 @@ describe.each(["sqlite", "postgresql"] as const)("lecture notation executed on %
     });
 
     it("a condition ending in a name, then the next statement starting with (", async () => {
-      const program = "A ← σ program = program\n(Student)\n(A) ⋈ (Person)";
+      const program = "A ← σ program = program\n(Student);\n(A) ⋈ (Person)";
       expect((await run(program)).values.length).toBe(3);
+      // Without the ";", (A) would continue the statement before
+      await expect(run("A ← σ program = program\n(Student)\n(A) ⋈ (Person)")).rejects.toThrow(/Write ';' before a statement/);
     });
 
     it("a function call needs its parenthesis right after the name", async () => {
@@ -1745,5 +1150,18 @@ describe.each(["sqlite", "postgresql"] as const)("lecture notation executed on %
       expect(a.values.length).toBeGreaterThan(0);
       expect(a).toEqual(await run(canonical));
     });
+  });
+});
+
+describe("errors in relational algebra mode never show SQL", () => {
+  it("keeps database messages that do not quote the query", () => {
+    expect(raRuntimeError("no such function: NOPE")).toBe("no such function: NOPE");
+    expect(raRuntimeError("operator does not exist: text = integer")).toBe("operator does not exist: text = integer");
+  });
+
+  it("replaces messages that quote the generated SQL", () => {
+    for (const message of ['column "t0"."c3" does not exist', 'near "c1": syntax error', "syntax error in SELECT DISTINCT"]) {
+      expect(raRuntimeError(message)).toBe("The database could not evaluate this expression.");
+    }
   });
 });

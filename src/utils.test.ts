@@ -25,6 +25,19 @@ describe("isCorrectResult", () => {
     )).toBe(true);
   });
 
+  it("compares empty results without throwing", () => {
+    // PostgreSQL keeps the column names on an empty result
+    expect(isCorrectResult(result(["id"], [[1]]), result(["id"], []))).toBe(false);
+    expect(isCorrectResult(result(["id"], []), result(["id"], [[1]]))).toBe(false);
+    expect(isCorrectResult(result(["id"], []), result(["id"], []))).toBe(true);
+  });
+
+  it("compares fractional and non-finite numbers without throwing", () => {
+    expect(isCorrectResult(result(["avg"], [[1.5], [2]]), result(["avg"], [[2], [1.5]]))).toBe(true);
+    expect(isCorrectResult(result(["avg"], [[1.5]]), result(["avg"], [[2.5]]))).toBe(false);
+    expect(isCorrectResult(result(["x"], [[Infinity]]), result(["x"], [[Infinity]]))).toBe(true);
+  });
+
   it("rejects incompatible row values and column counts", () => {
     expect(isCorrectResult(result(["id"], [[1]]), result(["id"], [[2]]))).toBe(false);
     expect(isCorrectResult(result(["id"], [[1]]), result(["id", "name"], [[1, "Ada"]]))).toBe(false);

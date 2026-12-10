@@ -1,0 +1,171 @@
+(* Relational algebra accepted by sql-validator's RA mode.
+
+   Notation: ISO/IEC 14977 EBNF. "," is concatenation, "|" alternation,
+   [ ... ] an option, { ... } zero or more repetitions, ( ... ) grouping.
+
+   This file is the specification. src/ra-engine/core/grammar.test.ts reads it
+   and checks, with an Earley recognizer over the real tokenizer's output, that
+   the parser accepts exactly the token sequences this grammar derives.
+
+   ── Lexical structure ────────────────────────────────────────────────────
+
+   Input is first normalised (src/ra-engine/raShared.ts, normalizeRA): Word's
+   curly quotes become ', no-break spaces become spaces, zero-width characters
+   are removed, and these look-alikes are mapped:
+
+     ⨝ → ⋈    ∖ → −    Π → π    Σ → σ    ⟵ ⇐ ⇦ ⟸ → ←
+     ⋃ → ∪    ⋂ → ∩    ƒ ℱ → γ   ∗ → *
+
+   Text copied from PowerPoint slides, or a PDF made from them, carries the
+   Symbol and Wingdings fonts' private-use characters U+F020–U+F0FF; these are
+   mapped to what the font shows (U+F070 → π, U+F073 → σ, U+F0DF → ←, …).
+
+   All whitespace, line breaks included, only separates tokens. "--" starts a
+   comment that runs to the end of the line. "_" is ignored, so the LaTeX
+   form σ_{a = 1}(R) reads as σ{a = 1}(R). "{" and "}" are the same tokens
+   as "[" and "]".
+
+   The terminals below are tokens. Each symbol has these spellings (keywords
+   are case-insensitive):
+
+     "σ"  σ, sigma, select            "×"  ×, cross                    "*"  * (also a cross product)
+     "π"  π, pi, project              "⋈"  ⋈, natjoin, join, natural join, |X|, |><|
+     "ρ"  ρ, rho, rename              "∪"  ∪, union
+     "γ"  γ, gamma                    "∩"  ∩, intersect
+     "τ"  τ, tau, sort                "−"  −, -, \, minus, difference
+     "δ"  δ, delta, distinct          "÷"  ÷, divide
+     "⟕"  ⟕, leftjoin                 "⋉"  ⋉, leftsemijoin
+     "⟖"  ⟖, rightjoin                "⋊"  ⋊, rightsemijoin
+     "⟗"  ⟗, fulljoin                 "▷"  ▷, antijoin
+     "←"  ←, <-                       "→"  →, ->
+     "and", "or", "not"               "<>"  <>, !=, ≠
+     "<="  <=, ≤                      ">="  >=, ≥
+     "as"  as                         "asc"  asc          "desc"  desc
+
+   IDENT          a letter (a–z, A–Z, Latin-1 and Latin Extended letters such as
+                  å ä ö, but not × or ÷) or "_", then letters, digits and "_".
+                  A word that is a keyword above is that keyword, never an
+                  identifier: as, asc and desc are reserved too.
+   NUMBER         digits, with "." allowed among them: 20, 2.5
+   STRING         '...', where \ escapes the next character
+   CALL_LPAREN    a "(" written directly after an identifier, with no space:
+                  the "(" of a function call such as YEAR(d). Anywhere else it
+                  is an ordinary opening parenthesis (see lparen).
+
+   A CALL_LPAREN may also start the operand after a subscript written without
+   brackets, when the subscript cannot read it as its own: σ a = b(R) is
+   σ a = b (R), ρ S(R) is ρ S (R) and γ city(R) is γ city (R). "Followed by an
+   operand" below means followed by a token that can start one: an identifier
+   that does not begin an assignment, "(", or σ π ρ γ τ δ.
+
+   COND_LPAREN    a CALL_LPAREN where the identifier before it and the
+                  parenthesis do not begin a function call (a value) followed
+                  by a comparator, "and", "or" or an operand.
+   LIST_LPAREN    a CALL_LPAREN that does not begin a parenthesised list of
+                  identifiers followed by an operand.
+   AGG_LPAREN     a CALL_LPAREN where the identifier before it does not begin
+                  aggregates followed by an operand.
+
+   An identifier followed by "←", or by a parenthesised list of identifiers
+   and then "←", always begins a new assignment rather than an operand. *)
+
+IDENT       = ? identifier token ? ;
+NUMBER      = ? number token ? ;
+STRING      = ? string token ? ;
+CALL_LPAREN = ? "(" directly after an identifier ? ;
+COND_LPAREN = ? CALL_LPAREN that no function call can use ? ;
+LIST_LPAREN = ? CALL_LPAREN that no list of names can use ? ;
+AGG_LPAREN  = ? CALL_LPAREN that no aggregates can use ? ;
+
+(* ── Programs ─────────────────────────────────────────────────────────── *)
+
+(* Statements end at ";" or where a new statement begins. A program of only
+   assignments shows the relation assigned last. Svar(a, b) ← … also names the
+   result's columns, in order. A statement that starts with γ or "(" needs a
+   ";" before it, or it would continue the statement before: in
+   x ← R γ COUNT(pnr) (S), R is a grouping column. *)
+program     = { ";" } , statements ;
+statements  = assignment , ";" , { ";" } , [ statements ]
+            | assignment , [ statements_next ]
+            | expression , { ";" } ;
+statements_next = assignment , ";" , { ";" } , [ statements ]
+                 | assignment , [ statements_next ]
+                 | expression_next , { ";" } ;
+assignment  = IDENT , [ lparen , IDENT , { "," , IDENT } , ")" ] , "←" , expression ;
+
+(* ── Relation expressions, loosest binding first ──────────────────────── *)
+
+expression   = intersection , { ( "∪" | "−" ) , intersection } ;
+intersection = join , { "∩" , join } ;
+join         = unary , { join_tail } ;
+
+(* The same, not starting with γ or "(" (a statement directly after another) *)
+expression_next   = intersection_next , { ( "∪" | "−" ) , intersection } ;
+intersection_next = join_next , { "∩" , join } ;
+join_next         = unary_next , { join_tail } ;
+
+(* ⋈ with no condition is the natural join. A condition after ⋈, ⟕, ⟖ or ⟗
+   may be written in brackets or plainly (lecture notation):
+   R ⋈ R.a = S.a S. *)
+join_tail = ( "×" | "*" | "÷" | "⋉" | "⋊" | "▷" | "⋈" ) , unary
+          | ( "⋈" | "⟕" | "⟖" | "⟗" ) , subscript_condition , cond_operand ;
+
+(* Every subscript can be written in brackets, σ[a = 1](R), or plainly,
+   σ a = 1 (R): the subscript ends where the operand starts. After a
+   condition, a renaming or a grouping, a "(" written directly after a name
+   belongs to the subscript (a call, ρ S(a), γ COUNT(x)) when the subscript can
+   read it; otherwise it starts the operand (COND_LPAREN, LIST_LPAREN,
+   AGG_LPAREN). *)
+unary = "γ" , ( "[" , grouping , "]" | grouping ) , group_operand
+      | lparen , expression , ")"
+      | unary_next ;
+operand = "γ" , ( "[" , grouping , "]" | grouping ) , group_operand
+        | "(" , expression , ")"
+        | unary_next ;
+cond_operand   = operand | COND_LPAREN , expression , ")" ;
+rename_operand = operand | LIST_LPAREN , expression , ")" ;
+group_operand  = operand | AGG_LPAREN , expression , ")" ;
+unary_next = "σ" , subscript_condition , cond_operand
+           | "π" , ( "[" , columns , "]" | columns ) , unary
+           | "ρ" , ( "[" , renaming , "]" | renaming ) , rename_operand
+           | "τ" , ( "[" , sorting , "]" | sorting ) , unary
+           | "δ" , unary
+           | columns , "γ" , ( "[" , aggregates , "]" | aggregates ) , group_operand
+           | IDENT ;
+
+subscript_condition = "[" , condition , "]" | condition ;
+
+(* ρ S (R) renames the relation, ρ S(a, b) (R) also its columns in order
+   (the "(" directly after S); ρ a → b (R) renames columns. *)
+renaming = IDENT , [ CALL_LPAREN , IDENT , { "," , IDENT } , ")" ]
+         | mapping , { "," , mapping } ;
+mapping  = IDENT , "→" , IDENT ;
+
+(* γ city; COUNT(pnr) AS n (Person), or with the grouping columns before the
+   symbol: city γ COUNT(pnr) (Person) *)
+grouping   = columns , [ [ ";" | "," ] , aggregates ]
+           | [ ";" ] , aggregates ;
+aggregates = aggregate , { "," , aggregate } ;
+aggregate  = IDENT , CALL_LPAREN , ( column | "*" ) , ")" , [ "as" , IDENT ] ;
+
+(* τ age desc, name (Person) *)
+sorting  = sort_key , { "," , sort_key } ;
+sort_key = column , [ "asc" | "desc" ] ;
+
+columns = column , { "," , column } ;
+column  = IDENT , [ "." , IDENT ] ;
+
+(* ── Conditions ───────────────────────────────────────────────────────── *)
+
+condition   = conjunction , { "or" , conjunction } ;
+conjunction = negation , { "and" , negation } ;
+negation    = "not" , negation | comparison ;
+comparison  = lparen , condition , ")"
+            | value , comparator , value ;
+comparator  = "=" | "<>" | "<" | ">" | "<=" | ">=" ;
+value       = STRING
+            | NUMBER
+            | IDENT , CALL_LPAREN , [ value , { "," , value } ] , ")"
+            | column ;
+
+lparen = "(" | CALL_LPAREN ;

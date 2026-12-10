@@ -9,15 +9,20 @@ export interface QuestionCategory {
     id: number;
     description: string;
     display_sequence: string;
-    result: {
-      columns: string[];
-      values: (string | number | null)[][];
+    result: QuestionResult;
+    alternative_results?: QuestionResult[];
+    /** Relational-algebra variant: replaces the wording and expected results in RA mode */
+    ra?: {
+      description: string;
+      result: QuestionResult;
+      alternative_results?: QuestionResult[];
     };
-    alternative_results?: Array<{
-      columns: string[];
-      values: (string | number | null)[][];
-    }>;
   }>;
+}
+
+export interface QuestionResult {
+  columns: string[];
+  values: (string | number | null)[][];
 }
 
 /** Database data: ArrayBuffer for SQLite, string (SQL dump) for PostgreSQL */

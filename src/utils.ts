@@ -38,7 +38,8 @@ class HashedValue {
       if (typeof this.value === "string") {
         this.hashCache = BigInt(cyrb53(this.value));
       } else if (typeof this.value === "number") {
-        this.hashCache = BigInt(this.value);
+        // BigInt() only takes integers; hash other numbers (1.5, NaN, Infinity) by their text
+        this.hashCache = Number.isInteger(this.value) ? BigInt(this.value) : BigInt(cyrb53(String(this.value)));
       } else if (this.value === null) {
         this.hashCache = BigInt(17);
       } else {
@@ -265,13 +266,18 @@ export function isCorrectResult(expected: Result, actual: Result) {
     return false;
   }
 
+  // Multisets of different sizes never match; this also rules out an empty row set below
+  if (expected.data.length !== actual.data.length) {
+    return false;
+  }
+
   // Convert rows to hashed rows
   const expectedRows = expected.data.map(row => new HashedRow(row));
   const actualRows = actual.data.map(row => new HashedRow(row));
 
   // put actualRows in hashset for fast removal
   // in this case it dosn't matter which set is made into a hashset as both are guaranteed to have the same amount of rows
-  const actualRowsSet = new RowHashSet(actualRows.length);
+  const actualRowsSet = new RowHashSet(Math.max(1, actualRows.length));
 
   for (const row of actualRows) {
     actualRowsSet.add(row);

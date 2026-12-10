@@ -25,7 +25,7 @@ import QuestionSelector, { Question } from "./QuestionSelector";
 import { format } from "sql-formatter";
 import initSqlJs from "sql.js";
 import ViewsTable, { View } from "./ViewsTable";
-import { raToSQL, RAError } from "./ra-engine/relationalAlgebra";
+import { raRuntimeError, raToSQL, RAError } from "./ra-engine/relationalAlgebra";
 import RAReference from "./ra-engine/RAReference";
 import RAPreview from "./ra-engine/RAPreview";
 import SqlEditor, { type SqlEditorHandle } from "./SqlEditor";
@@ -53,7 +53,7 @@ import { ParsedSaveData, parseImportFile, getLocalData, detectConflicts, parseQu
 import { useLanguage, langKey, getUrlParam, setUrlParam } from "./i18n/context";
 import LanguageSelector from "./LanguageSelector";
 import EngineSelector from "./EngineSelector";
-import { getQuestion } from "./QuestionSelector";
+import { getQuestion, questionForMode } from "./QuestionSelector";
 
 import type { DatabaseEngine } from "./database/types";
 import { SqliteEngine } from "./database/sqliteEngine";
@@ -87,7 +87,12 @@ function setStoredList(lang: string, engine: string, key: string, value: number[
 function App() {
   const { lang, t, questions, dbData, defaultQuery, engine, setEngine } = useLanguage();
   const { settings: editorSettings, setSettings: setEditorSettings } = useEditorSettings();
-  const [question, setQuestion] = useState<Question>();
+  const [selectedQuestion, setQuestion] = useState<Question>();
+  const [editorMode, setEditorMode] = useState<"sql" | "ra">(() => {
+    const param = getUrlParam("mode");
+    return param === "ra" ? "ra" : "sql";
+  });
+  const question = useMemo(() => selectedQuestion && questionForMode(selectedQuestion, editorMode), [selectedQuestion, editorMode]);
   const [database, setDatabase] = useState<DatabaseEngine>();
   const [dbSchema, setDbSchema] = useState<Record<string, string[]>>({});
   const [error, setError] = useState<string | null>(null);
@@ -110,10 +115,6 @@ function App() {
   const [exportResult, setExportResult] = useState<{ result: Result; isCorrect: boolean } | null>(null);
   const [exportViewResult, setExportViewResult] = useState<Result | null>(null);
   const [loadedQuestionCorrect, setLoadedQuestionCorrect] = useState<boolean>(false);
-  const [editorMode, setEditorMode] = useState<"sql" | "ra">(() => {
-    const param = getUrlParam("mode");
-    return param === "ra" ? "ra" : "sql";
-  });
 
   const exportRendererRef = useRef<HTMLDivElement>(null);
 
@@ -413,7 +414,8 @@ function App() {
       }
       await refreshViews(true);
     } catch (e) {
-      setError((e as Error).message);
+      const message = (e as Error).message;
+      setError(editorMode === "ra" ? raRuntimeError(message) : message);
     }
   }, [database, query, refreshViews, editorMode, t]);
 
@@ -883,7 +885,7 @@ function App() {
         </div>
         <h1 className="text-6xl font-semibold my-3">SQL Validator</h1>
         <DatabaseLayoutDialog isDarkMode={isDarkMode} />
-        <QuestionSelector writtenQuestions={writtenQuestions} correctQuestions={correctQuestions} activeQuestion={question} onSelect={(selectedQuestion) => {loadQuery(question, selectedQuestion); resetResult(); setQuestion(selectedQuestion);}}></QuestionSelector>
+        <QuestionSelector writtenQuestions={writtenQuestions} correctQuestions={correctQuestions} activeQuestion={selectedQuestion} onSelect={(selectedQuestion) => {loadQuery(question, selectedQuestion); resetResult(); setQuestion(selectedQuestion);}}></QuestionSelector>
         {question && <h2 className="text-2xl font-bold mt-4 mb-2">{t("question")} {question.category.display_number}{question.display_sequence}</h2>}
         <p className="break-words max-w-4xl mb-4 text-left text-base p-2">{question?.description || t("selectQuestion")}</p>
 

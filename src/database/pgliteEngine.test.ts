@@ -53,12 +53,4 @@ describe("PgliteEngine", () => {
     await expect(engine.getSchema()).resolves.toMatchObject({ people: ["id", "active"] });
   });
 
-  it("gets output columns for tables and SQL expressions", async () => {
-    await db.exec("CREATE TABLE people_with_names (id integer, name text)");
-
-    await expect(engine.getColumnNames("people_with_names")).resolves.toEqual(["id", "name"]);
-    await expect(engine.getColumnNames("People_With_Names")).resolves.toEqual(["id", "name"]);
-    await expect(engine.getColumnNames("SELECT name FROM people_with_names")).resolves.toEqual(["name"]);
-    await expect(engine.getColumnNames("missing")).rejects.toThrow("Table 'missing' does not exist");
-  });
 });
