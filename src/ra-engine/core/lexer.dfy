@@ -271,6 +271,7 @@ function symbolKind(c: int): TokKind
 
 method normalize(input: string) returns (res: string)
   ensures (|res| <= |input|)
+  ensures res == Norm(input)
 {
   var out := "";
   var i := 0;
@@ -278,8 +279,10 @@ method normalize(input: string) returns (res: string)
     invariant (0 <= i)
     invariant (i <= |input|)
     invariant (|out| <= i)
+    invariant out == Norm(input[..i])
     decreases (|input| - i)
   {
+    NormSnoc(input, i);
     var c := (input[i] as int);
     var i_t0 := isZeroWidth(c);
     if !(i_t0) {
@@ -288,10 +291,12 @@ method normalize(input: string) returns (res: string)
     }
     i := (i + 1);
   }
+  assert input[..i] == input;
   return out;
 }
 
 method equalsKeyword(s: string, kw: string) returns (res: bool)
+  ensures res == EqKw(s, kw)
 {
   if (|s| != |kw|) {
     return false;
@@ -300,6 +305,7 @@ method equalsKeyword(s: string, kw: string) returns (res: bool)
   while (i < |s|)
     invariant (0 <= i)
     invariant (i <= |s|)
+    invariant forall k :: 0 <= k < i ==> Lower(s[k] as int) == kw[k] as int
     decreases (|s| - i)
   {
     var i_t2 := asciiLowerCode((s[i] as int));
@@ -312,6 +318,7 @@ method equalsKeyword(s: string, kw: string) returns (res: bool)
 }
 
 method keywordKind(w: string) returns (res: TokKind)
+  ensures res == KwKind(w)
 {
   var i_t3 := equalsKeyword(w, "sigma");
   var i_branch0 := i_t3;
@@ -451,11 +458,13 @@ method skipSpaces(s: string, i: int) returns (res: int)
   requires (i <= |s|)
   ensures (i <= res)
   ensures (res <= |s|)
+  ensures SpacesTo(s, i, res)
 {
   var j := i;
   while ((j < |s|) && isSpace((s[j] as int)))
     invariant (i <= j)
     invariant (j <= |s|)
+    invariant forall k :: i <= k < j ==> IsSpaceAt(s, k)
     decreases (|s| - j)
   {
     j := (j + 1);
@@ -466,6 +475,7 @@ method skipSpaces(s: string, i: int) returns (res: int)
 method keywordAt(s: string, i: int, kw: string) returns (res: bool)
   requires (0 <= i)
   requires (i <= |s|)
+  ensures res == (i + |kw| <= |s| && EqKw(s[i..i + |kw|], kw))
 {
   if ((i + |kw|) > |s|) {
     return false;
@@ -479,44 +489,59 @@ method lexNormalized(s: string) returns (res: LexResult)
   ensures (match res { case ok(i_result_tokens, i_result_source) => forall k: nat :: ((k < |i_result_tokens|) ==> (((0 <= i_result_tokens[k].pos) && (i_result_tokens[k].pos < i_result_tokens[k].end)) && (i_result_tokens[k].end <= |s|))) case _ => true })
   ensures (match res { case ok(i_result_tokens, i_result_source) => forall k: nat :: (((k + 1) < |i_result_tokens|) ==> (i_result_tokens[k].end <= i_result_tokens[(k + 1)].pos)) case _ => true })
   ensures (match res { case err(i_result_message, i_result_pos) => ((0 <= i_result_pos) && (i_result_pos <= |s|)) case _ => true })
+  ensures res.ok? ==> Lexes(s, 0, res.tokens)
+  ensures forall toks :: Lexes(s, 0, toks) ==> res == LexResult.ok(toks, s)
 {
   var tokens: seq<Token> := [];
   var i := 0;
+  LexInvStart(s);
   while (i < |s|)
     invariant (0 <= i)
     invariant (i <= |s|)
     invariant forall k: nat :: ((k < |tokens|) ==> (((0 <= tokens[k].pos) && (tokens[k].pos < tokens[k].end)) && (tokens[k].end <= i)))
     invariant forall k: nat :: (((k + 1) < |tokens|) ==> (tokens[k].end <= tokens[(k + 1)].pos))
+    invariant LexInv(s, i, tokens)
     decreases (|s| - i)
   {
     var c := (s[i] as int);
     var pos := i;
+    ghost var tokens0 := tokens;
     if (((c == 45) && ((i + 1) < |s|)) && ((s[(i + 1)] as int) == 45)) {
       while ((i < |s|) && ((s[i] as int) != 10))
         invariant (pos <= i)
         invariant (i <= |s|)
+        invariant forall k :: pos <= k < i ==> !At(s, k, 10)
         decreases (|s| - i)
       {
         i := (i + 1);
       }
+      AfterSkip(s, pos, i, tokens);
     } else {
       var i_t35 := isSpace(c);
       if i_t35 {
         i := (i + 1);
+        AfterSkip(s, pos, i, tokens);
       } else if (c == 95) {
         i := (i + 1);
+        AfterSkip(s, pos, i, tokens);
       } else {
         if (c == 124) {
           if ((((i + 2) < |s|) && (((s[(i + 1)] as int) == 88) || ((s[(i + 1)] as int) == 120))) && ((s[(i + 2)] as int) == 124)) {
             tokens := (tokens + [Token(TokKind.JOIN, "|X|", pos, (i + 3))]);
             i := (i + 3);
+            assert PipeJoin(s, pos, Token(TokKind.JOIN, "|X|", pos, pos + 3));
+            AfterTok(s, pos, tokens0, Token(TokKind.JOIN, "|X|", pos, pos + 3));
             continue;
           }
           if (((((i + 3) < |s|) && ((s[(i + 1)] as int) == 62)) && ((s[(i + 2)] as int) == 60)) && ((s[(i + 3)] as int) == 124)) {
             tokens := (tokens + [Token(TokKind.JOIN, "|><|", pos, (i + 4))]);
             i := (i + 4);
+            assert PipeJoin(s, pos, Token(TokKind.JOIN, "|><|", pos, pos + 4));
+            AfterTok(s, pos, tokens0, Token(TokKind.JOIN, "|><|", pos, pos + 4));
             continue;
           }
+          forall t ensures !TokAt(s, pos, t) { if TokAt(s, pos, t) { TokFirst(s, pos, t); if Symbol(s, pos, t) { SymbolChar(c); } } }
+          NoSplit(s, pos, tokens);
           return err("Unexpected character '|'", pos);
         }
         if ((i + 1) < |s|) {
@@ -538,6 +563,8 @@ method lexNormalized(s: string) returns (res: LexResult)
           if (!two.IDENTIFIER?) {
             tokens := (tokens + [Token(two, s[i..(i + 2)], pos, (i + 2))]);
             i := (i + 2);
+            assert TwoChar(s, pos, Token(two, s[pos..pos + 2], pos, pos + 2));
+            AfterTok(s, pos, tokens0, Token(two, s[pos..pos + 2], pos, pos + 2));
             continue;
           }
         }
@@ -545,33 +572,57 @@ method lexNormalized(s: string) returns (res: LexResult)
           var kind := (if (c == 60) then TokKind.LT else (if (c == 62) then TokKind.GT else TokKind.MINUS));
           tokens := (tokens + [Token(kind, s[i..(i + 1)], pos, (i + 1))]);
           i := (i + 1);
+          assert OneOp(s, pos, Token(kind, s[pos..pos + 1], pos, pos + 1));
+          AfterTok(s, pos, tokens0, Token(kind, s[pos..pos + 1], pos, pos + 1));
         } else {
           var i_t36 := symbolKind(c);
           var sym := i_t36;
           if (!sym.IDENTIFIER?) {
             tokens := (tokens + [Token(sym, s[i..(i + 1)], pos, (i + 1))]);
             i := (i + 1);
+            assert Symbol(s, pos, Token(sym, s[pos..pos + 1], pos, pos + 1));
+            AfterTok(s, pos, tokens0, Token(sym, s[pos..pos + 1], pos, pos + 1));
           } else if (c == 39) {
             var text := "";
             var j := (i + 1);
+            StrInvStart(s, pos + 1);
             while ((j < |s|) && ((s[j] as int) != 39))
               invariant (i < j)
               invariant (j <= |s|)
+              invariant StrInv(s, pos + 1, j, text)
               decreases (|s| - j)
             {
+              ghost var j0 := j;
+              ghost var text0 := text;
               if (((s[j] as int) == 92) && ((j + 1) < |s|)) {
                 text := (text + s[(j + 1)..(j + 2)]);
                 j := (j + 2);
+                assert s[(j0 + 1)..(j0 + 2)] == [s[j0 + 1]];
+                StrInvStep(s, pos + 1, j0, text0, j, s[j0 + 1]);
               } else {
                 text := (text + s[j..(j + 1)]);
                 j := (j + 1);
+                assert s[j0..(j0 + 1)] == [s[j0]];
+                StrInvStep(s, pos + 1, j0, text0, j, s[j0]);
               }
             }
             if (j >= |s|) {
+              forall t ensures !TokAt(s, pos, t) {
+                if TokAt(s, pos, t) {
+                  TokFirst(s, pos, t);
+                  if Symbol(s, pos, t) { SymbolChar(c); }
+                  if StringLit(s, pos, t) { var T2 :| StrBody(s, j, t.end - 1, T2); }
+                }
+              }
+              NoSplit(s, pos, tokens);
               return err("Unterminated string literal", pos);
             }
             tokens := (tokens + [Token(TokKind.STRING, text, pos, (j + 1))]);
             i := (j + 1);
+            assert StrBody(s, j, j, "");
+            assert text + "" == text;
+            assert StringLit(s, pos, Token(TokKind.STRING, text, pos, j + 1));
+            AfterTok(s, pos, tokens0, Token(TokKind.STRING, text, pos, j + 1));
           } else {
             var i_t37 := isDigit(c);
             if i_t37 {
@@ -579,12 +630,15 @@ method lexNormalized(s: string) returns (res: LexResult)
               while ((j < |s|) && (isDigit((s[j] as int)) || ((s[j] as int) == 46)))
                 invariant (i <= j)
                 invariant (j <= |s|)
+                invariant forall k :: i <= k < j ==> IsDigitOrDot(s, k)
                 decreases (|s| - j)
               {
                 j := (j + 1);
               }
               tokens := (tokens + [Token(TokKind.NUMBER, s[i..j], pos, j)]);
               i := j;
+              assert Number(s, pos, Token(TokKind.NUMBER, s[pos..j], pos, j));
+              AfterTok(s, pos, tokens0, Token(TokKind.NUMBER, s[pos..j], pos, j));
             } else {
               var i_t38 := isIdentStart(c);
               if i_t38 {
@@ -592,14 +646,17 @@ method lexNormalized(s: string) returns (res: LexResult)
                 while ((j < |s|) && isIdentChar((s[j] as int)))
                   invariant (i <= j)
                   invariant (j <= |s|)
+                  invariant forall k :: i <= k < j ==> IsIdentCharAt(s, k)
                   decreases (|s| - j)
                 {
                   j := (j + 1);
                 }
+                assert IdentRun(s, pos, j);
                 var k := j;
                 while ((k > (i + 1)) && ((s[(k - 1)] as int) == 95))
                   invariant ((i + 1) <= k)
                   invariant (k <= j)
+                  invariant Trim(s, i, j) == Trim(s, i, k)
                   decreases k
                 {
                   k := (k - 1);
@@ -608,9 +665,12 @@ method lexNormalized(s: string) returns (res: LexResult)
                 var after := i_t39;
                 var i_t40 := keywordKind(s[i..k]);
                 var bare := i_t40;
+                assert Trim(s, pos, j) == k;
+                WordCases(s, pos, j, after, k);
                 if ((((k < j) && (!bare.IDENTIFIER?)) && (after < |s|)) && (((s[after] as int) == 91) || ((s[after] as int) == 123))) {
                   tokens := (tokens + [Token(bare, s[i..k], pos, j)]);
                   i := j;
+                  AfterTok(s, pos, tokens0, Token(bare, s[pos..k], pos, j));
                   continue;
                 }
                 var word := s[i..j];
@@ -632,12 +692,16 @@ method lexNormalized(s: string) returns (res: LexResult)
                 if i_branch8 {
                   tokens := (tokens + [Token(TokKind.JOIN, s[i..(after + 4)], pos, (after + 4))]);
                   i := (after + 4);
+                  AfterTok(s, pos, tokens0, Token(TokKind.JOIN, s[pos..after + 4], pos, after + 4));
                   continue;
                 }
                 var i_t44 := keywordKind(word);
                 tokens := (tokens + [Token(i_t44, word, pos, j)]);
                 i := j;
+                AfterTok(s, pos, tokens0, Token(i_t44, word, pos, j));
               } else {
+                NoMoveAt(s, pos);
+                NoSplit(s, pos, tokens);
                 return err((("Unexpected character '" + s[i..(i + 1)]) + "'"), pos);
               }
             }
@@ -646,10 +710,13 @@ method lexNormalized(s: string) returns (res: LexResult)
       }
     }
   }
+  LexFinish(s, tokens);
   return ok(tokens, s);
 }
 
 method lex(input: string) returns (res: LexResult)
+  ensures res.ok? ==> res.source == Norm(input) && Lexes(Norm(input), 0, res.tokens)
+  ensures forall toks :: Lexes(Norm(input), 0, toks) ==> res == LexResult.ok(toks, Norm(input))
 {
   var i_t46 := normalize(input);
   var i_t45 := lexNormalized(i_t46);

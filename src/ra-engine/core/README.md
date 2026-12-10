@@ -5,8 +5,8 @@ The relational algebra engine, written as pure TypeScript in the
 is the code that ships: `../relationalAlgebra.ts` (`raToSQL`) calls
 `compile.ts`. `lsc` translates the core to Dafny (`*.dfy.gen`), and the proofs
 (`*.dfy`, `engine.proof.dfy`, `spec.dfy`, `checker.proof.dfy`,
-`spec.examples.dfy`, `parser.spec.dfy`, `parser.proof.dfy`,
-`parser.complete.dfy`) are checked by Dafny in CI (`verify_ci.yml`).
+`spec.examples.dfy`, `lexer.spec.dfy`, `lexer.proof.dfy`, `parser.spec.dfy`,
+`parser.proof.dfy`, `parser.complete.dfy`) are checked by Dafny in CI (`verify_ci.yml`).
 
 Pipeline: `lexer.ts` → `parser.ts` → `engine.ts` (`compileProgram`, the
 checker, then `finalQuery`, the translation) → `printSql.ts` (the printer).
@@ -15,7 +15,7 @@ checker, then `finalQuery`, the translation) → `printSql.ts` (the printer).
 
 | File | Proven |
 |------|--------|
-| `lexer.ts` | Terminates. Every string access is in bounds. Every token lies inside the input, in order and without overlap. |
+| `lexer.ts` `lex` | **The input, normalised (`Norm`), is split into exactly the tokens the specification `lexer.spec.dfy` gives, and an error is reported exactly when it gives none** (sound and complete; the specification splits text in at most one way). `normalize` maps look-alikes and drops zero-width characters as `Norm` says. Terminates; every string access is in bounds. |
 | `parser.ts` `parseProgram` | **Exactly the token sequences the grammar `parser.spec.dfy` derives are accepted, and each is read as the tree the grammar gives it** (sound: an accepted program is derived; complete: a derived program is accepted with that tree). The descent terminates (measure: tokens left × 32 + level), and every token access is in bounds. |
 | `engine.ts` `compileProgram` | **Exactly the programs valid by the specification `spec.dfy` are accepted, and each is resolved as the specification says** (`specAccepts`, `specMeaning`). The result is `valid` against the catalog, with one name per result column. |
 | `engine.ts` `compileCorrect` | **For every well-formed database and every valid expression, the SQL query returns exactly the relational-algebra result: the same rows (as a set), each row once, under the user's column names.** |
@@ -23,6 +23,18 @@ checker, then `finalQuery`, the translation) → `printSql.ts` (the printer).
 Together: a program is rejected if and only if the specification calls it
 invalid, and an accepted program's SQL returns the relational-algebra result
 of the expression the specification gives it.
+
+### The token classes (`lexer.spec.dfy`)
+
+`lexer.spec.dfy` says how normalised text splits into skipped text (spaces,
+`--` comments, `_`) and tokens, class by class: `|X|` and `|><|`, the
+two-character operators, `<` `>` `-`, the one-character symbols, string
+literals with `\` escapes, numbers (a maximal run of digits and dots) and
+words (a maximal run of identifier characters, then a keyword or a name; a
+keyword with a trailing `_` before `[` or `{` is LaTeX; `natural join` is one
+token). The character tables (`isSpace`, `symbolKind`, `canonicalChar`, …) are
+part of the definition. `lexer.proof.dfy` proves the split unique, and the
+lexer sound and complete against it.
 
 ### The grammar (`parser.spec.dfy`)
 
