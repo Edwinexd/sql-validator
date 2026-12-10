@@ -712,21 +712,13 @@ function parseGroupSpec(toks: Token[], pos: number, end: number): GroupRes {
   //@ verify
   //@ requires 0 <= pos && pos <= toks.length
   //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
-  const groupBy: ColumnRef[] = [];
+  let groupBy: ColumnRef[] = [];
   let p = pos;
   if (kindAt(toks, p) === "IDENTIFIER" && !isCallParen(toks, p + 1)) {
-    // eslint-disable-next-line no-constant-condition
-    while (true) {
-      //@ invariant pos <= p && p <= toks.length
-      //@ invariant groupBy.length > 0 ==> pos < p
-      //@ decreases toks.length - p
-      const c = parseColumnRef(toks, p, end);
-      if (c.tag === "err") return { tag: "err", message: c.message, pos: c.pos };
-      groupBy.push(c.col);
-      p = c.pos;
-      if (!(kindAt(toks, p) === "COMMA" && kindAt(toks, p + 1) === "IDENTIFIER" && !isCallParen(toks, p + 2))) break;
-      p = p + 1;
-    }
+    const g = parseGroupColumns(toks, p, end);
+    if (g.tag === "err") return { tag: "err", message: g.message, pos: g.pos };
+    groupBy = g.cols;
+    p = g.pos;
   }
   let separated = false;
   if (kindAt(toks, p) === "SEMICOLON") {
@@ -742,6 +734,28 @@ function parseGroupSpec(toks: Token[], pos: number, end: number): GroupRes {
   const aggs = parseAggregates(toks, p, end);
   if (aggs.tag === "err") return { tag: "err", message: aggs.message, pos: aggs.pos };
   return { tag: "ok", groupBy: groupBy, aggs: aggs.aggs, pos: aggs.pos };
+}
+
+/** γ's grouping columns: they end before a "," that begins an aggregate (COUNT(x)) */
+function parseGroupColumns(toks: Token[], pos: number, end: number): ColsRes {
+  //@ verify
+  //@ requires 0 <= pos && pos <= toks.length
+  //@ ensures \result.tag === "ok" ==> pos < \result.pos && \result.pos <= toks.length
+  const cols: ColumnRef[] = [];
+  let p = pos;
+  // eslint-disable-next-line no-constant-condition
+  while (true) {
+    //@ invariant pos <= p && p <= toks.length
+    //@ invariant cols.length > 0 ==> pos < p
+    //@ decreases toks.length - p
+    const c = parseColumnRef(toks, p, end);
+    if (c.tag === "err") return { tag: "err", message: c.message, pos: c.pos };
+    cols.push(c.col);
+    p = c.pos;
+    if (!(kindAt(toks, p) === "COMMA" && kindAt(toks, p + 1) === "IDENTIFIER" && !isCallParen(toks, p + 2))) break;
+    p = p + 1;
+  }
+  return { tag: "ok", cols: cols, pos: p };
 }
 
 function parseSubscriptAggregates(toks: Token[], pos: number, end: number): AggsRes {

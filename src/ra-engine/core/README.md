@@ -5,7 +5,8 @@ The relational algebra engine, written as pure TypeScript in the
 is the code that ships: `../relationalAlgebra.ts` (`raToSQL`) calls
 `compile.ts`. `lsc` translates the core to Dafny (`*.dfy.gen`), and the proofs
 (`*.dfy`, `engine.proof.dfy`, `spec.dfy`, `checker.proof.dfy`,
-`spec.examples.dfy`) are checked by Dafny in CI (`verify_ci.yml`).
+`spec.examples.dfy`, `parser.spec.dfy`, `parser.proof.dfy`,
+`parser.complete.dfy`) are checked by Dafny in CI (`verify_ci.yml`).
 
 Pipeline: `lexer.ts` → `parser.ts` → `engine.ts` (`compileProgram`, the
 checker, then `finalQuery`, the translation) → `printSql.ts` (the printer).
@@ -15,13 +16,28 @@ checker, then `finalQuery`, the translation) → `printSql.ts` (the printer).
 | File | Proven |
 |------|--------|
 | `lexer.ts` | Terminates. Every string access is in bounds. Every token lies inside the input, in order and without overlap. |
-| `parser.ts` | The mutually recursive descent terminates (measure: tokens left × 32 + level). Every token access is in bounds. Positions never move backwards. |
+| `parser.ts` `parseProgram` | **Exactly the token sequences the grammar `parser.spec.dfy` derives are accepted, and each is read as the tree the grammar gives it** (sound: an accepted program is derived; complete: a derived program is accepted with that tree). The descent terminates (measure: tokens left × 32 + level), and every token access is in bounds. |
 | `engine.ts` `compileProgram` | **Exactly the programs valid by the specification `spec.dfy` are accepted, and each is resolved as the specification says** (`specAccepts`, `specMeaning`). The result is `valid` against the catalog, with one name per result column. |
 | `engine.ts` `compileCorrect` | **For every well-formed database and every valid expression, the SQL query returns exactly the relational-algebra result: the same rows (as a set), each row once, under the user's column names.** |
 
 Together: a program is rejected if and only if the specification calls it
 invalid, and an accepted program's SQL returns the relational-algebra result
 of the expression the specification gives it.
+
+### The grammar (`parser.spec.dfy`)
+
+`parser.spec.dfy` writes `docs/ra-grammar.ebnf` as predicates over token
+spans: `GExpr(t, i, j, e)` says tokens `[i, j)` derive expression `e`.
+`parser.proof.dfy` proves the parser sound against it, and
+`parser.complete.dfy` proves it complete. A completeness proof also shows the
+grammar is unambiguous: every program has one tree. The rules that make it so:
+
+- A `(` right after a name in a condition, ρ or γ subscript (no space) belongs
+  to the name, as a function call or a list of names. After a space it starts
+  the operand.
+- A statement that starts with `γ` or `(` needs a `;` before it, or it would
+  continue the statement before.
+- `as`, `asc` and `desc` are reserved words.
 
 ### The specification (`spec.dfy`)
 
@@ -77,9 +93,9 @@ repeated rows are allowed.
 - **Reading the catalog** (`getSchema`).
 - **`lsc`'s translation to Dafny, and Dafny itself.**
 
-- **The parser's tree.** That the parser reads the text as the grammar says
-  is tested (`grammar.test.ts`), not proven. The checker's guarantees start
-  from the parser's syntax tree.
+- **That `parser.spec.dfy` and `docs/ra-grammar.ebnf` say the same thing.**
+  The Dafny grammar is the one proven; `grammar.test.ts` checks the parser
+  against the EBNF, so the two are tested to agree.
 
 How they are tested:
 - `endToEnd.test.ts` runs generated expressions over every operator, in every

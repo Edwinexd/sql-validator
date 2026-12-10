@@ -367,6 +367,7 @@ method isAssignmentStart(toks: seq<Token>, k: int) returns (res: bool)
 
 method startsOperand(toks: seq<Token>, p: int) returns (res: bool)
   requires (0 <= p)
+  ensures res == StartsOp(toks, p)
 {
   var i_t6 := kindAt(toks, p);
   var k := i_t6;
@@ -376,6 +377,7 @@ method startsOperand(toks: seq<Token>, p: int) returns (res: bool)
   }
   if k.LPAREN? {
     var i_t8 := isCallParen(toks, p);
+    CallParenIs(toks, p);
     return !(i_t8);
   }
   var i_t9 := isUnaryOp(k);
@@ -384,6 +386,7 @@ method startsOperand(toks: seq<Token>, p: int) returns (res: bool)
 
 method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
   ensures res.ok? ==> GProgram(toks, res.program)
+  ensures forall P :: GProgram(toks, P) ==> res == ProgramRes.ok(P)
 {
   var assignments: seq<Assignment> := [];
   var p := 0;
@@ -396,12 +399,18 @@ method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
     p := (p + 1);
   }
   ghost var s0 := p;
+  forall P | GProgram(toks, P) ensures PState(toks, p, [], P) {
+    var s :| 0 <= s < |toks| && GSemis(toks, 0, s) && !K(toks, s, TokKind.SEMICOLON) && GStatements(toks, s, P.assignments, P.result);
+    SemisStop(toks, 0, s, p);
+    assert P.assignments[0..] == P.assignments;
+  }
   assert GSemis(toks, 0, s0);
   while (p < |toks|)
     invariant (0 <= p)
     invariant (p <= |toks|)
     invariant Chain(toks, s0, assignments, p)
     invariant p == |toks| || !K(toks, p, TokKind.SEMICOLON)
+    invariant forall P :: GProgram(toks, P) ==> PState(toks, p, assignments, P)
     invariant |assignments| == 0 ==> p == s0
     invariant |assignments| > 0 && !K(toks, p - 1, TokKind.SEMICOLON) ==> !K(toks, p, TokKind.GAMMA) && !K(toks, p, TokKind.LPAREN)
     decreases (|toks| - p)
@@ -420,28 +429,38 @@ method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
         var names := i_t13;
         match names {
           case err(_, _) =>
+            forall P | GProgram(toks, P) ensures false { AssignNames(toks, q0, asg0, P); }
             return ProgramRes.err(names.message, names.pos);
           case ok(_, _) =>
             columns := Some(names.names);
             q := names.pos;
+            forall k2, ns {:trigger GParenNames(toks, q0 + 1, k2, ns)} | GParenNames(toks, q0 + 1, k2, ns) ensures q == k2 && columns == Some(ns) { }
         }
       }
       var i_t14 := kindAt(toks, q);
       if (!i_t14.ASSIGN?) {
         var i_t15 := expectedErr(toks, q, "ASSIGN", end);
         var i_t16 := posAt(toks, q, end);
+        forall P | GProgram(toks, P) ensures false { AssignExpr(toks, q0, asg0, P, q, RelRes.err("", 0)); }
         return ProgramRes.err(i_t15, i_t16);
       }
       var i_t17 := parseUnion(toks, (q + 1), end);
       var r_2 := i_t17;
       match r_2 {
         case err(_, _) =>
+          forall P | GProgram(toks, P) ensures false { AssignExpr(toks, q0, asg0, P, q, r_2); }
           return ProgramRes.err(r_2.message, r_2.pos);
         case ok(_, _) =>
           assert GAssignment(toks, q0, r_2.pos, Assignment(name_2, columns, r_2.node)) by {
             assert q0 < q < r_2.pos - 1 && K(toks, q, TokKind.ASSIGN) && GExpr(toks, q + 1, r_2.pos, r_2.node);
           }
           ghost var j0 := r_2.pos;
+          forall P | GProgram(toks, P) ensures |asg0| < |P.assignments| && P.assignments[|asg0|] == Assignment(name_2, columns, r_2.node) {
+            AssignExpr(toks, q0, asg0, P, q, r_2);
+            var k', j, k := StmtAssign(toks, q0, asg0, P);
+            ghost var a := P.assignments[|asg0|];
+            if a.columns.Some? { assert q == k'; assert columns == a.columns; }
+          }
           assignments := (assignments + [Assignment(name_2, columns, r_2.node)]);
           p := r_2.pos;
           while kindAt(toks, p).SEMICOLON?
@@ -455,6 +474,10 @@ method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
           assert assignments[..|assignments| - 1] == asg0;
           assert Chain(toks, s0, assignments, p) by {
             assert s0 <= q0 < j0 <= p && Chain(toks, s0, asg0, q0) && GSemis(toks, j0, p);
+          }
+          assert K(toks, q0 + 1, TokKind.LPAREN) ==> forall k2, ns {:trigger GParenNames(toks, q0 + 1, k2, ns)} :: GParenNames(toks, q0 + 1, k2, ns) ==> q == k2;
+          forall P | GProgram(toks, P) ensures PState(toks, p, assignments, P) && (p == r_2.pos ==> p == |toks| || (!K(toks, p, TokKind.GAMMA) && !K(toks, p, TokKind.LPAREN))) {
+            AfterAssign(toks, q0, asg0, P, q, r_2, p);
           }
           var i_branch3 := (p == r_2.pos);
           if i_branch3 {
@@ -470,6 +493,7 @@ method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
             var i_t20 := textAt(toks, p);
             var i_t21 := posAt(toks, p, end);
             var i_t22 := posAt(toks, p, end);
+            forall P | GProgram(toks, P) ensures false { }
             return ProgramRes.err((((("Write ';' before a statement that starts with '" + i_t20) + "' at position ") + ("" + IntToString(i_t21))) + " (without it, the statement would continue the one before)"), i_t22);
           }
           continue;
@@ -479,6 +503,7 @@ method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
     var r := i_t23;
     match r {
       case err(_, _) =>
+        forall P | GProgram(toks, P) ensures false { ExprStmtEnd(toks, q0, asg0, P, r, q0); }
         return ProgramRes.err(r.message, r.pos);
       case ok(_, _) =>
         p := r.pos;
@@ -495,20 +520,24 @@ method parseProgram(toks: seq<Token>, end: int) returns (res: ProgramRes)
           var i_t24 := textAt(toks, p);
           var i_t25 := posAt(toks, p, end);
           var i_t26 := posAt(toks, p, end);
+          forall P | GProgram(toks, P) ensures false { ExprStmtEnd(toks, q0, asg0, P, r, p); }
           return ProgramRes.err(((("Unexpected token '" + i_t24) + "' at position ") + ("" + IntToString(i_t25))), i_t26);
         }
         assert GStatements(toks, q0, [], r.node) by { assert q0 < e0 <= |toks| && GExpr(toks, q0, e0, r.node) && GSemis(toks, e0, |toks|); }
         ChainStatements(toks, s0, assignments, q0, [], r.node);
         assert assignments + [] == assignments;
         if |assignments| > 0 { ChainStart(toks, s0, assignments, q0); }
+        forall P | GProgram(toks, P) ensures ProgramRes.ok(Program(assignments, r.node)) == ProgramRes.ok(P) { ExprStmtEnd(toks, q0, asg0, P, r, p); }
         return ProgramRes.ok(Program(assignments, r.node));
     }
   }
   if (|assignments| > 0) {
     var last := assignments[(|assignments| - 1)];
     ChainEnd(toks, s0, assignments);
+    forall P | GProgram(toks, P) ensures ProgramRes.ok(Program(assignments, RANode.table(last.name))) == ProgramRes.ok(P) { }
     return ProgramRes.ok(Program(assignments, RANode.table(last.name)));
   }
+  forall P | GProgram(toks, P) ensures false { }
   return ProgramRes.err("Empty expression", end);
 }
 
@@ -517,12 +546,18 @@ method parseUnion(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GExpr(toks, pos, res.pos, res.node)
+  ensures forall j, n :: GExpr(toks, pos, j, n) && FolE(toks, j) ==> res == RelRes.ok(n, j)
   decreases (((|toks| - pos) * 32) + 31)
 {
   var i_t27 := parseIntersect(toks, pos, end);
   var first := i_t27;
+  forall j, n | GExpr(toks, pos, j, n) && FolE(toks, j) ensures exists b, u :: first == RelRes.ok(u, b) && ESpine(toks, b, u, j, n) {
+    var b, u := ExprToSpine(toks, pos, j, n);
+    ESpineAt(toks, b, u, j, n);
+  }
   match first {
     case err(_, _) =>
+      forall j, n | GExpr(toks, pos, j, n) && FolE(toks, j) ensures false { }
       return RelRes.err(first.message, first.pos);
     case ok(_, _) =>
       var left := first.node;
@@ -531,6 +566,7 @@ method parseUnion(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
         invariant (pos < p)
         invariant (p <= |toks|)
         invariant GExpr(toks, pos, p, left)
+        invariant forall j, n :: GExpr(toks, pos, j, n) && FolE(toks, j) ==> ESpine(toks, p, left, j, n)
         decreases (|toks| - p)
       {
         var i_t28 := kindAt(toks, p);
@@ -541,6 +577,7 @@ method parseUnion(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
         var r := i_t29;
         match r {
           case err(_, _) =>
+            forall j, n | GExpr(toks, pos, j, n) && FolE(toks, j) ensures false { var k2, r2 := ESpineNext(toks, p0, left0, j, n); }
             return RelRes.err(r.message, r.pos);
           case ok(_, _) =>
             if isUnion {
@@ -553,8 +590,13 @@ method parseUnion(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
               assert pos < p0 < r.pos - 1 && GExpr(toks, pos, p0, left0) && GInter(toks, p0 + 1, r.pos, r.node);
             }
             p := r.pos;
+            forall j, n | GExpr(toks, pos, j, n) && FolE(toks, j) ensures ESpine(toks, p, left, j, n) {
+              var k2, r2 := ESpineNext(toks, p0, left0, j, n);
+              assert left == SetOp(K(toks, p0, TokKind.UNION), left0, r2);
+            }
         }
       }
+      forall j, n | GExpr(toks, pos, j, n) && FolE(toks, j) ensures RelRes.ok(left, p) == RelRes.ok(n, j) { ESpineAt(toks, p, left, j, n); }
       return RelRes.ok(left, p);
   }
 }
@@ -564,12 +606,18 @@ method parseIntersect(toks: seq<Token>, pos: int, end: int) returns (res: RelRes
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GInter(toks, pos, res.pos, res.node)
+  ensures forall j, n :: GInter(toks, pos, j, n) && FolI(toks, j) ==> res == RelRes.ok(n, j)
   decreases (((|toks| - pos) * 32) + 30)
 {
   var i_t30 := parseJoin(toks, pos, end);
   var first := i_t30;
+  forall j, n | GInter(toks, pos, j, n) && FolI(toks, j) ensures exists b, u :: first == RelRes.ok(u, b) && ISpine(toks, b, u, j, n) {
+    var b, u := InterToSpine(toks, pos, j, n);
+    ISpineAt(toks, b, u, j, n);
+  }
   match first {
     case err(_, _) =>
+      forall j, n | GInter(toks, pos, j, n) && FolI(toks, j) ensures false { }
       return RelRes.err(first.message, first.pos);
     case ok(_, _) =>
       var left := first.node;
@@ -578,6 +626,7 @@ method parseIntersect(toks: seq<Token>, pos: int, end: int) returns (res: RelRes
         invariant (pos < p)
         invariant (p <= |toks|)
         invariant GInter(toks, pos, p, left)
+        invariant forall j, n :: GInter(toks, pos, j, n) && FolI(toks, j) ==> ISpine(toks, p, left, j, n)
         decreases (|toks| - p)
       {
         ghost var p0 := p;
@@ -586,6 +635,7 @@ method parseIntersect(toks: seq<Token>, pos: int, end: int) returns (res: RelRes
         var r := i_t31;
         match r {
           case err(_, _) =>
+            forall j, n | GInter(toks, pos, j, n) && FolI(toks, j) ensures false { var k2, r2 := ISpineNext(toks, p0, left0, j, n); }
             return RelRes.err(r.message, r.pos);
           case ok(_, _) =>
             left := intersect(left, r.node);
@@ -594,8 +644,10 @@ method parseIntersect(toks: seq<Token>, pos: int, end: int) returns (res: RelRes
               assert pos < p0 < r.pos - 1 && GInter(toks, pos, p0, left0) && GJoin(toks, p0 + 1, r.pos, r.node);
             }
             p := r.pos;
+            forall j, n | GInter(toks, pos, j, n) && FolI(toks, j) ensures ISpine(toks, p, left, j, n) { var k2, r2 := ISpineNext(toks, p0, left0, j, n); }
         }
       }
+      forall j, n | GInter(toks, pos, j, n) && FolI(toks, j) ensures RelRes.ok(left, p) == RelRes.ok(n, j) { ISpineAt(toks, p, left, j, n); }
       return RelRes.ok(left, p);
   }
 }
@@ -605,12 +657,18 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GJoin(toks, pos, res.pos, res.node)
+  ensures forall j, n :: GJoin(toks, pos, j, n) && FolJ(toks, j) ==> res == RelRes.ok(n, j)
   decreases (((|toks| - pos) * 32) + 29)
 {
   var i_t32 := parseUnary(toks, pos, end);
   var first := i_t32;
+  forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures exists b, u :: first == RelRes.ok(u, b) && Spine(toks, b, u, j, n) {
+    var b, u := JoinToSpine(toks, pos, j, n);
+    SpineAt(toks, b, u, j, n);
+  }
   match first {
     case err(_, _) =>
+      forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures false { }
       return RelRes.err(first.message, first.pos);
     case ok(_, _) =>
       var left := first.node;
@@ -619,6 +677,7 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
         invariant (pos < p)
         invariant (p <= |toks|)
         invariant GJoin(toks, pos, p, left)
+        invariant forall j, n :: GJoin(toks, pos, j, n) && FolJ(toks, j) ==> Spine(toks, p, left, j, n)
         decreases (|toks| - p)
       {
         ghost var p0 := p;
@@ -627,19 +686,28 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
         var k := i_t33;
         if (k.NATJOIN? || k.JOIN?) {
           var q := (p + 1);
+          ghost var q0 := q;
           var hasCond := false;
           var cond := not(comparison(number("0"), "=", number("0")));
           var i_t34 := kindAt(toks, q);
           if i_t34.LBRACKET? {
             var i_t35 := parseBracketed(toks, q, end);
             var c := i_t35;
+            assert q == q0;
+            forall m', x' | BrCond(toks, q0, m', x') ensures c == CondRes.ok(x', m') { }
             match c {
               case err(_, _) =>
+                forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures false {
+                  var k2, m2, n2 := SpineNext(toks, p0, left0, j, n);
+                  assert Bracketed(toks, q, m2) && GCond(toks, q + 1, m2 - 1, n2.condition);
+                  assert c == CondRes.ok(n2.condition, m2);
+                }
                 return RelRes.err(c.message, c.pos);
               case ok(_, _) =>
                 hasCond := true;
                 cond := c.cond;
                 q := c.pos;
+                forall m', x' | BrCond(toks, q0, m', x') ensures q == m' && cond == x' { assert i_t35 == CondRes.ok(x', m'); }
             }
           } else {
             var i_t36 := parseCondBeforeOperand(toks, q, end);
@@ -649,7 +717,9 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
                 hasCond := true;
                 cond := c.cond;
                 q := c.pos;
+                forall m', x' | GCond(toks, q0, m', x') && StartsOp(toks, m') && !CallParen(toks, m') ensures q == m' && cond == x' { assert i_t36 == CondRes.ok(x', m'); }
               case err(_, _) =>
+                forall m', x' | GCond(toks, q0, m', x') && StartsOp(toks, m') && !CallParen(toks, m') ensures false { assert i_t36 == CondRes.ok(x', m'); }
 
             }
           }
@@ -664,8 +734,31 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
             i_branch4 := i_t38;
           }
           var r := i_branch4;
+          forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures exists k2: int, rr: RANode :: r == RelRes.ok(rr, k2) && Spine(toks, k2, if hasCond then thetaJoin(cond, left0, rr) else naturalJoin(left0, rr), j, n) {
+            var k2, m2, n2 := SpineNext(toks, p0, left0, j, n);
+            if n2.naturalJoin? {
+              if hasCond { assert !K(toks, p0 + 1, TokKind.LBRACKET); assert GCond(toks, p0 + 1, q, cond); }
+              assert !hasCond;
+              assert r == RelRes.ok(n2.right, k2);
+            } else {
+              assert n2.thetaJoin?;
+              assert K(toks, p0, TokKind.NATJOIN) || K(toks, p0, TokKind.JOIN);
+              if K(toks, q0, TokKind.LBRACKET) {
+                assert BrCond(toks, q0, m2, n2.condition);
+                assert q == m2;
+              } else {
+                assert GCond(toks, q0, m2, n2.condition) && StartsOp(toks, m2) && !CallParen(toks, m2);
+                assert q == m2;
+              }
+              assert hasCond;
+              assert q == m2;
+              assert cond == n2.condition;
+              assert r == RelRes.ok(n2.right, k2);
+            }
+          }
           match r {
             case err(_, _) =>
+              forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures false { var k2, m2, n2 := SpineNext(toks, p0, left0, j, n); }
               return RelRes.err(r.message, r.pos);
             case ok(_, _) =>
               if hasCond {
@@ -680,18 +773,24 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
                 else { assert pos < p0 < r.pos - 1 && GJoin(toks, pos, p0, left0) && GUnary(toks, p0 + 1, r.pos, r.node); }
               }
               p := r.pos;
+              forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures Spine(toks, p, left, j, n) {
+                var k2: int, rr: RANode :| r == RelRes.ok(rr, k2) &&
+                                       Spine(toks, k2, if hasCond then thetaJoin(cond, left0, rr) else naturalJoin(left0, rr), j, n);
+              }
           }
         } else if ((k.LEFTJOIN? || k.RIGHTJOIN?) || k.FULLJOIN?) {
           var i_t39 := parseRequiredCond(toks, (p + 1), end);
           var c := i_t39;
           match c {
             case err(_, _) =>
+              forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures false { var k2, m2, n2 := SpineNext(toks, p0, left0, j, n); }
               return RelRes.err(c.message, c.pos);
             case ok(_, _) =>
               var i_t40 := parseSubscriptOperand(toks, c.pos, end);
               var r := i_t40;
               match r {
                 case err(_, _) =>
+                  forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures false { var k2, m2, n2 := SpineNext(toks, p0, left0, j, n); }
                   return RelRes.err(r.message, r.pos);
                 case ok(_, _) =>
                   if k.LEFTJOIN? {
@@ -706,6 +805,7 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
                     assert pos < p0 && p0 + 1 < c.pos < r.pos && GJoin(toks, pos, p0, left0) && GSubCond(toks, p0 + 1, c.pos, c.cond) && GUnary(toks, c.pos, r.pos, r.node);
                   }
                   p := r.pos;
+                  forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures Spine(toks, p, left, j, n) { var k2, m2, n2 := SpineNext(toks, p0, left0, j, n); }
               }
           }
         } else if (((((k.CROSS? || k.STAR?) || k.DIVIDE?) || k.LEFTSEMIJOIN?) || k.RIGHTSEMIJOIN?) || k.ANTIJOIN?) {
@@ -713,6 +813,7 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
           var r := i_t41;
           match r {
             case err(_, _) =>
+              forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures false { var k2, m2, n2 := SpineNext(toks, p0, left0, j, n); }
               return RelRes.err(r.message, r.pos);
             case ok(_, _) =>
               if k.DIVIDE? {
@@ -731,11 +832,14 @@ method parseJoin(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
                 assert pos < p0 < r.pos - 1 && GJoin(toks, pos, p0, left0) && GUnary(toks, p0 + 1, r.pos, r.node);
               }
               p := r.pos;
+              forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures Spine(toks, p, left, j, n) { var k2, m2, n2 := SpineNext(toks, p0, left0, j, n); }
           }
         } else {
+          forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures p == j && left == n { SpineAt(toks, p, left, j, n); }
           break;
         }
       }
+      forall j, n | GJoin(toks, pos, j, n) && FolJ(toks, j) ensures RelRes.ok(left, p) == RelRes.ok(n, j) { SpineAt(toks, p, left, j, n); }
       return RelRes.ok(left, p);
   }
 }
@@ -745,14 +849,17 @@ method parseOperand(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GUnary(toks, pos, res.pos, res.node)
+  ensures forall j, n :: GUnary(toks, pos, j, n) && FolU(toks, j) ==> res == RelRes.ok(n, j)
   decreases (((|toks| - pos) * 32) + 28)
 {
   var i_t42 := kindAt(toks, pos);
   if i_t42.LPAREN? {
     var i_t43 := parseParenthesized(toks, pos, end);
+    forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures i_t43 == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
     return i_t43;
   }
   var i_t44 := parseUnary(toks, pos, end);
+  forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures i_t44 == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
   return i_t44;
 }
 
@@ -761,15 +868,18 @@ method parseSubscriptOperand(toks: seq<Token>, pos: int, end: int) returns (res:
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GUnary(toks, pos, res.pos, res.node) && !CallParen(toks, pos)
+  ensures forall j, n :: GUnary(toks, pos, j, n) && !CallParen(toks, pos) && FolU(toks, j) ==> res == RelRes.ok(n, j)
   decreases (((|toks| - pos) * 32) + 30)
 {
   var i_t45 := isCallParen(toks, pos);
   if i_t45 {
     var i_t46 := posAt(toks, pos, end);
     var i_t47 := posAt(toks, pos, end);
+    forall j, n | GUnary(toks, pos, j, n) && !CallParen(toks, pos) && FolU(toks, j) ensures false { }
     return RelRes.err((("Write a space before the '(' of the relation at position " + ("" + IntToString(i_t46))) + ": a '(' directly after a name belongs to it (a function call or a list)"), i_t47);
   }
   var i_t48 := parseOperand(toks, pos, end);
+  forall j, n | GUnary(toks, pos, j, n) && !CallParen(toks, pos) && FolU(toks, j) ensures i_t48 == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
   return i_t48;
 }
 
@@ -778,6 +888,7 @@ method parseParenthesized(toks: seq<Token>, pos: int, end: int) returns (res: Re
   requires (pos < |toks|)
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> K(toks, res.pos - 1, TokKind.RPAREN) && pos + 1 < res.pos - 1 && GExpr(toks, pos + 1, res.pos - 1, res.node)
+  ensures forall j, n :: K(toks, pos, TokKind.LPAREN) && K(toks, j - 1, TokKind.RPAREN) && pos + 1 < j - 1 && GExpr(toks, pos + 1, j - 1, n) ==> res == RelRes.ok(n, j)
   decreases (((|toks| - pos) * 32) + 1)
 {
   var i_t49 := parseUnion(toks, (pos + 1), end);
@@ -801,6 +912,7 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_node, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GUnary(toks, pos, res.pos, res.node)
+  ensures forall j, n :: GUnary(toks, pos, j, n) && FolU(toks, j) ==> res == RelRes.ok(n, j)
   decreases (((|toks| - pos) * 32) + 27)
 {
   var i_t53 := kindAt(toks, pos);
@@ -819,6 +931,7 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     }
     if i_branch5 {
       var i_t56 := posAt(toks, pos, end);
+      forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
       return RelRes.err("Selection (\u03C3) requires a condition \u2014 write \u03C3 condition (R), e.g. \u03C3 age > 20 (Person), or \u03C3[condition](R)", i_t56);
     }
     match c {
@@ -829,14 +942,17 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     }
     match c {
       case err(_, _) =>
+        forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
         return RelRes.err(c.message, c.pos);
       case ok(_, _) =>
         var i_t57 := parseSubscriptOperand(toks, c.pos, end);
         var r := i_t57;
         match r {
           case err(_, _) =>
+            forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
             return RelRes.err(r.message, r.pos);
           case ok(_, _) =>
+            forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures RelRes.ok(selection(c.cond, r.node), r.pos) == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
             return RelRes.ok(selection(c.cond, r.node), r.pos);
         }
     }
@@ -845,20 +961,24 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     var i_t58 := kindAt(toks, q);
     if i_t58.LPAREN? {
       var i_t59 := posAt(toks, pos, end);
+      forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
       return RelRes.err("Projection (\u03C0) requires a column list \u2014 write \u03C0 cols (R), e.g. \u03C0 name, city (Person), or \u03C0[cols](R)", i_t59);
     }
     var i_t60 := parseSubscriptColumns(toks, q, end);
     var cols := i_t60;
     match cols {
       case err(_, _) =>
+        forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
         return RelRes.err(cols.message, cols.pos);
       case ok(_, _) =>
         var i_t61 := parseOperand(toks, cols.pos, end);
         var r := i_t61;
         match r {
           case err(_, _) =>
+            forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
             return RelRes.err(r.message, r.pos);
           case ok(_, _) =>
+            forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures RelRes.ok(projection(cols.cols, r.node), r.pos) == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
             return RelRes.ok(projection(cols.cols, r.node), r.pos);
         }
     }
@@ -868,34 +988,41 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     var rr := i_t62;
     match rr {
       case err(_, _) =>
+        forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
         return RelRes.err(rr.message, rr.pos);
       case ok(_, _, _) =>
         var i_t63 := parseSubscriptOperand(toks, rr.pos, end);
         var r_2 := i_t63;
         match r_2 {
           case err(_, _) =>
+            forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
             return RelRes.err(r_2.message, r_2.pos);
           case ok(_, _) =>
+            forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures RelRes.ok(rename([], r_2.node, Some(rr.name), rr.columns), r_2.pos) == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
             return RelRes.ok(rename([], r_2.node, Some(rr.name), rr.columns), r_2.pos);
         }
       case mappings =>
         var i_t64 := kindAt(toks, q);
         if i_t64.LPAREN? {
           var i_t65 := posAt(toks, pos, end);
+          forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
           return RelRes.err("Rename (\u03C1) requires a new name \u2014 write \u03C1 S (R), \u03C1 old\u2192new (R), or \u03C1[old\u2192new](R)", i_t65);
         }
         var i_t66 := parseSubscriptMappings(toks, q, end);
         var maps := i_t66;
         match maps {
           case err(_, _) =>
+            forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
             return RelRes.err(maps.message, maps.pos);
           case ok(_, _) =>
             var i_t67 := parseSubscriptOperand(toks, maps.pos, end);
             var r := i_t67;
             match r {
               case err(_, _) =>
+                forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
                 return RelRes.err(r.message, r.pos);
               case ok(_, _) =>
+                forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures RelRes.ok(rename(maps.maps, r.node, None, None), r.pos) == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
                 return RelRes.ok(rename(maps.maps, r.node, None, None), r.pos);
             }
         }
@@ -905,20 +1032,24 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     var i_t68 := kindAt(toks, q);
     if i_t68.LPAREN? {
       var i_t69 := posAt(toks, pos, end);
+      forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
       return RelRes.err("Grouping (\u03B3) requires a specification \u2014 write \u03B3 groupCols; AGG(col) (R) or \u03B3[groupCols; AGG(col)](R)", i_t69);
     }
     var i_t70 := parseSubscriptGroup(toks, q, end);
     var g := i_t70;
     match g {
       case err(_, _) =>
+        forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
         return RelRes.err(g.message, g.pos);
       case ok(_, _, _) =>
         var i_t71 := parseSubscriptOperand(toks, g.pos, end);
         var r := i_t71;
         match r {
           case err(_, _) =>
+            forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
             return RelRes.err(r.message, r.pos);
           case ok(_, _) =>
+            forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures RelRes.ok(group(g.groupBy, g.aggs, r.node), r.pos) == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
             return RelRes.ok(group(g.groupBy, g.aggs, r.node), r.pos);
         }
     }
@@ -927,20 +1058,24 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     var i_t72 := kindAt(toks, q);
     if i_t72.LPAREN? {
       var i_t73 := posAt(toks, pos, end);
+      forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
       return RelRes.err("Sort (\u03C4) requires a column list \u2014 write \u03C4 col (R) or \u03C4[col](R)", i_t73);
     }
     var i_t74 := parseSubscriptSorts(toks, q, end);
     var s := i_t74;
     match s {
       case err(_, _) =>
+        forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
         return RelRes.err(s.message, s.pos);
       case ok(_, _) =>
         var i_t75 := parseOperand(toks, s.pos, end);
         var r := i_t75;
         match r {
           case err(_, _) =>
+            forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
             return RelRes.err(r.message, r.pos);
           case ok(_, _) =>
+            forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures RelRes.ok(sort(s.sorts, r.node), r.pos) == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
             return RelRes.ok(sort(s.sorts, r.node), r.pos);
         }
     }
@@ -950,8 +1085,10 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
     var r := i_t76;
     match r {
       case err(_, _) =>
+        forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
         return RelRes.err(r.message, r.pos);
       case ok(_, _) =>
+        forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures RelRes.ok(distinct(r.node), r.pos) == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
         return RelRes.ok(distinct(r.node), r.pos);
     }
   }
@@ -972,6 +1109,7 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
           var r := i_t80;
           match r {
             case ok(_, _) =>
+              forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures RelRes.ok(group(cols.cols, aggs.aggs, r.node), r.pos) == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
               return RelRes.ok(group(cols.cols, aggs.aggs, r.node), r.pos);
             case err(_, _) =>
 
@@ -985,18 +1123,22 @@ method parseUnary(toks: seq<Token>, pos: int, end: int) returns (res: RelRes)
       var i_t82 := textAt(toks, pos);
       var i_t83 := posAt(toks, pos, end);
       var i_t84 := posAt(toks, pos, end);
+      forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
       return RelRes.err(((("Expected a relation before the assignment to '" + i_t82) + "' at position ") + ("" + IntToString(i_t83))), i_t84);
     }
     var i_t85 := textAt(toks, pos);
+    forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures RelRes.ok(RANode.table(i_t85), q) == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
     return RelRes.ok(RANode.table(i_t85), q);
   }
   if k.LPAREN? {
     var i_t86 := parseParenthesized(toks, pos, end);
+    forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures i_t86 == RelRes.ok(n, j) { var kk, mm := UnaryCases(toks, pos, j, n); }
     return i_t86;
   }
   var i_t87 := posAt(toks, pos, end);
   var i_t88 := textAt(toks, pos);
   var i_t89 := posAt(toks, pos, end);
+  forall j, n | GUnary(toks, pos, j, n) && FolU(toks, j) ensures false { var kk, mm := UnaryCases(toks, pos, j, n); }
   return RelRes.err((((("Expected table name or '(' at position " + ("" + IntToString(i_t87))) + ", got '") + i_t88) + "'"), i_t89);
 }
 
@@ -1006,12 +1148,18 @@ method parseRelationRename(toks: seq<Token>, pos: int, end: int) returns (res: R
   ensures (match res { case ok(i_result_name, i_result_columns, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> (Bracketed(toks, pos, res.pos) && GRenaming(toks, pos + 1, res.pos - 1, [], Some(res.name), res.columns)) ||
                        (!K(toks, pos, TokKind.LBRACKET) && GRenaming(toks, pos, res.pos, [], Some(res.name), res.columns))
+  ensures forall j, n, cols :: RelRenameThenOperand(toks, pos, j, n, cols) ==> res == RelRenameRes.ok(n, cols, j)
+  ensures forall j, ms :: MappingsSub(toks, pos, j, ms) ==> res.mappings?
 {
   var i_t90 := kindAt(toks, pos);
   var bracketed := i_t90.LBRACKET?;
   var p := (if bracketed then (pos + 1) else pos);
+  forall j, ms | MappingsSub(toks, pos, j, ms) ensures K(toks, (if bracketed then pos + 1 else pos), TokKind.IDENTIFIER) && K(toks, (if bracketed then pos + 1 else pos) + 1, TokKind.ARROW) {
+    MappingsAt(toks, (if bracketed then pos + 1 else pos), if bracketed then j - 1 else j, ms, 0);
+  }
   var i_t91 := kindAt(toks, p);
   if (!i_t91.IDENTIFIER?) {
+    forall j, n, cols | RelRenameThenOperand(toks, pos, j, n, cols) ensures false { }
     return RelRenameRes.mappings;
   }
   var i_t92 := textAt(toks, p);
@@ -1024,6 +1172,7 @@ method parseRelationRename(toks: seq<Token>, pos: int, end: int) returns (res: R
     i_branch7 := i_t94.DOT?;
   }
   if i_branch7 {
+    forall j, n, cols | RelRenameThenOperand(toks, pos, j, n, cols) ensures false { }
     return RelRenameRes.mappings;
   }
   var columns := None;
@@ -1031,9 +1180,11 @@ method parseRelationRename(toks: seq<Token>, pos: int, end: int) returns (res: R
   var i_t95 := isCallParen(toks, q);
   if i_t95 {
     var i_t96 := parseParenNames(toks, q, end);
+    forall j, n, cols | RelRenameThenOperand(toks, pos, j, n, cols) ensures cols.Some? && i_t96 == NamesRes.ok(cols.value, if bracketed then j - 1 else j) { }
     var names := i_t96;
     match names {
       case err(_, _) =>
+        forall j, n, cols | RelRenameThenOperand(toks, pos, j, n, cols) ensures false { }
         return RelRenameRes.err(names.message, names.pos);
       case ok(_, _) =>
         columns := Some(names.names);
@@ -1043,6 +1194,7 @@ method parseRelationRename(toks: seq<Token>, pos: int, end: int) returns (res: R
   if bracketed {
     var i_t97 := kindAt(toks, r);
     if (!i_t97.RBRACKET?) {
+      forall j, n, cols | RelRenameThenOperand(toks, pos, j, n, cols) ensures false { }
       return RelRenameRes.mappings;
     }
     return RelRenameRes.ok(name, columns, (r + 1));
@@ -1055,35 +1207,46 @@ method parseParenNames(toks: seq<Token>, pos: int, end: int) returns (res: Names
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_names, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GParenNames(toks, pos, res.pos, res.names)
+  ensures forall j, ns :: GParenNames(toks, pos, j, ns) ==> res == NamesRes.ok(ns, j)
 {
   var i_t98 := kindAt(toks, pos);
   if (!i_t98.LPAREN?) {
     var i_t99 := expectedErr(toks, pos, "LPAREN", end);
     var i_t100 := posAt(toks, pos, end);
+    forall j, ns | GParenNames(toks, pos, j, ns) ensures false { ParenNamesShape(toks, pos, j, ns); }
     return NamesRes.err(i_t99, i_t100);
   }
   var i_t101 := kindAt(toks, (pos + 1));
   if (!i_t101.IDENTIFIER?) {
     var i_t102 := expectedErr(toks, (pos + 1), "IDENTIFIER", end);
     var i_t103 := posAt(toks, (pos + 1), end);
+    forall j, ns | GParenNames(toks, pos, j, ns) ensures false { ParenNamesShape(toks, pos, j, ns); assert K(toks, pos + 1 + 2 * 0, TokKind.IDENTIFIER); }
     return NamesRes.err(i_t102, i_t103);
   }
   var i_t104 := textAt(toks, (pos + 1));
   var names := [i_t104];
+  forall j, ns | GParenNames(toks, pos, j, ns) ensures names == ns[..1] { ParenNamesShape(toks, pos, j, ns); }
   var p := (pos + 2);
   while kindAt(toks, p).COMMA?
     invariant ((pos + 2) <= p)
     invariant (p <= |toks|)
     invariant GNames(toks, pos + 1, p, names)
+    invariant forall j, ns :: GParenNames(toks, pos, j, ns) ==> 1 <= |names| <= |ns| && names == ns[..|names|] && p == pos + 2 * |names|
     decreases (|toks| - p)
   {
     var i_t105 := kindAt(toks, (p + 1));
     if (!i_t105.IDENTIFIER?) {
       var i_t106 := expectedErr(toks, (p + 1), "IDENTIFIER", end);
       var i_t107 := posAt(toks, (p + 1), end);
+      forall j, ns | GParenNames(toks, pos, j, ns) ensures false { ParenNamesShape(toks, pos, j, ns); }
       return NamesRes.err(i_t106, i_t107);
     }
     var i_t108 := textAt(toks, (p + 1));
+    forall j, ns | GParenNames(toks, pos, j, ns) ensures |names| < |ns| && i_t108 == ns[|names|] && ns[..|names| + 1] == names + [i_t108] {
+      ParenNamesShape(toks, pos, j, ns);
+      if |names| == |ns| { assert p == j - 1; }
+      assert ns[..|names| + 1] == ns[..|names|] + [ns[|names|]];
+    }
     ghost var old_names_ := names;
     names := (names + [i_t108]);
     assert names[..|names| - 1] == old_names_ && names[|names| - 1] == i_t108;
@@ -1093,7 +1256,13 @@ method parseParenNames(toks: seq<Token>, pos: int, end: int) returns (res: Names
   if (!i_t109.RPAREN?) {
     var i_t110 := expectedErr(toks, p, "RPAREN", end);
     var i_t111 := posAt(toks, p, end);
+    forall j, ns | GParenNames(toks, pos, j, ns) ensures false { ParenNamesShape(toks, pos, j, ns); }
     return NamesRes.err(i_t110, i_t111);
+  }
+  forall j, ns | GParenNames(toks, pos, j, ns) ensures NamesRes.ok(names, p + 1) == NamesRes.ok(ns, j) {
+    ParenNamesShape(toks, pos, j, ns);
+    if |names| < |ns| { assert K(toks, pos + 2 + 2 * (|names| - 1), TokKind.COMMA); }
+    assert names == ns;
   }
   return NamesRes.ok(names, (p + 1));
 }
@@ -1104,6 +1273,7 @@ method parseSubscriptCond(toks: seq<Token>, pos: int, end: int) returns (res: Co
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> (Bracketed(toks, pos, res.pos) && GCond(toks, pos + 1, res.pos - 1, res.cond)) ||
                        (!K(toks, pos, TokKind.LBRACKET) && GCond(toks, pos, res.pos, res.cond))
+  ensures forall k, x :: SubCondThenOperand(toks, pos, k, x) ==> res == CondRes.ok(x, k)
   decreases (((|toks| - pos) * 32) + 21)
 {
   var i_t112 := kindAt(toks, pos);
@@ -1128,6 +1298,7 @@ method parseRequiredCond(toks: seq<Token>, pos: int, end: int) returns (res: Con
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> (Bracketed(toks, pos, res.pos) && GCond(toks, pos + 1, res.pos - 1, res.cond)) ||
                        (!K(toks, pos, TokKind.LBRACKET) && GCond(toks, pos, res.pos, res.cond))
+  ensures forall k, x :: SubCondThenOperand(toks, pos, k, x) ==> res == CondRes.ok(x, k)
   decreases (((|toks| - pos) * 32) + 21)
 {
   var i_t116 := parseSubscriptCond(toks, pos, end);
@@ -1139,6 +1310,7 @@ method parseBracketed(toks: seq<Token>, pos: int, end: int) returns (res: CondRe
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> Bracketed(toks, pos, res.pos) && GCond(toks, pos + 1, res.pos - 1, res.cond)
+  ensures forall k, x :: Bracketed(toks, pos, k) && GCond(toks, pos + 1, k - 1, x) ==> res == CondRes.ok(x, k)
   decreases (((|toks| - pos) * 32) + 20)
 {
   var i_t117 := kindAt(toks, pos);
@@ -1149,6 +1321,9 @@ method parseBracketed(toks: seq<Token>, pos: int, end: int) returns (res: CondRe
   }
   var i_t120 := parseOr(toks, (pos + 1), end);
   var c := i_t120;
+  forall k, x {:trigger GCond(toks, pos + 1, k - 1, x)} | Bracketed(toks, pos, k) && GCond(toks, pos + 1, k - 1, x) ensures c == CondRes.ok(x, k - 1) {
+    assert FolCond(toks, k - 1);
+  }
   match c {
     case err(_, _) =>
       return CondRes.err(c.message, c.pos);
@@ -1168,10 +1343,14 @@ method parseCondBeforeOperand(toks: seq<Token>, pos: int, end: int) returns (res
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GCond(toks, pos, res.pos, res.cond)
+  ensures forall k, x :: GCond(toks, pos, k, x) && StartsOp(toks, k) && !CallParen(toks, k) ==> res == CondRes.ok(x, k)
   decreases (((|toks| - pos) * 32) + 20)
 {
   var i_t124 := parseOr(toks, pos, end);
   var c := i_t124;
+  forall k, x | GCond(toks, pos, k, x) && StartsOp(toks, k) && !CallParen(toks, k) ensures c == CondRes.ok(x, k) {
+    StartsOpFolCond(toks, k);
+  }
   var i_branch8 := c.ok?;
   if i_branch8 {
     var i_t125 := startsOperand(toks, c.pos);
@@ -1190,6 +1369,7 @@ method parseSubscriptColumns(toks: seq<Token>, pos: int, end: int) returns (res:
   ensures (match res { case ok(i_result_cols, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> (Bracketed(toks, pos, res.pos) && GColumns(toks, pos + 1, res.pos - 1, res.cols)) ||
                        (!K(toks, pos, TokKind.LBRACKET) && GColumns(toks, pos, res.pos, res.cols))
+  ensures forall j, cs :: ColsSubF(toks, pos, j, cs) ==> res == ColsRes.ok(cs, j)
 {
   var i_t127 := kindAt(toks, pos);
   if i_t127.LBRACKET? {
@@ -1218,6 +1398,7 @@ method parseSubscriptMappings(toks: seq<Token>, pos: int, end: int) returns (res
   ensures (match res { case ok(i_result_maps, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> (Bracketed(toks, pos, res.pos) && GMappings(toks, pos + 1, res.pos - 1, res.maps)) ||
                        (!K(toks, pos, TokKind.LBRACKET) && GMappings(toks, pos, res.pos, res.maps))
+  ensures forall j, ms :: MappingsSubF(toks, pos, j, ms) ==> res == MapsRes.ok(ms, j)
 {
   var i_t133 := kindAt(toks, pos);
   var bracketed := i_t133.LBRACKET?;
@@ -1231,8 +1412,13 @@ method parseSubscriptMappings(toks: seq<Token>, pos: int, end: int) returns (res
     invariant (|maps| == 0 && p == (if bracketed then pos + 1 else pos)) ||
               (|maps| > 0 && p >= (if bracketed then pos + 1 else pos) + 4 && K(toks, p - 1, TokKind.COMMA) &&
                GMappings(toks, if bracketed then pos + 1 else pos, p - 1, maps))
+    invariant forall j, ms :: MappingsSubF(toks, pos, j, ms) ==> |maps| < |ms| && maps == ms[..|maps|] && p == (if bracketed then pos + 1 else pos) + 4 * |maps| && (bracketed ==> Bracketed(toks, pos, j) && GMappings(toks, pos + 1, j - 1, ms)) && (!bracketed ==> GMappings(toks, pos, j, ms) && !K(toks, j, TokKind.COMMA))
     decreases (|toks| - p)
   {
+    forall j, ms | MappingsSubF(toks, pos, j, ms) ensures K(toks, p, TokKind.IDENTIFIER) && K(toks, p + 1, TokKind.ARROW) && K(toks, p + 2, TokKind.IDENTIFIER) &&
+        ms[|maps|] == RenameMapping(W(toks, p), W(toks, p + 2)) {
+      MappingsAt(toks, if bracketed then pos + 1 else pos, if bracketed then j - 1 else j, ms, |maps|);
+    }
     var i_t134 := kindAt(toks, p);
     if (!i_t134.IDENTIFIER?) {
       var i_t135 := expectedErr(toks, p, "IDENTIFIER", end);
@@ -1258,10 +1444,20 @@ method parseSubscriptMappings(toks: seq<Token>, pos: int, end: int) returns (res
     p := (p + 3);
     assert maps[..|maps| - 1] == maps0;
     assert GMappings(toks, if bracketed then pos + 1 else pos, p, maps);
+    forall j, ms | MappingsSubF(toks, pos, j, ms) ensures maps == ms[..|maps|] && p == (if bracketed then pos + 1 else pos) + 4 * |maps| - 1 &&
+                              (|maps| < |ms| ==> K(toks, p, TokKind.COMMA)) && (|maps| == |ms| ==> !K(toks, p, TokKind.COMMA)) &&
+                              |maps| <= |ms| {
+      MappingsShape(toks, if bracketed then pos + 1 else pos, if bracketed then j - 1 else j, ms);
+      assert ms[..|maps|] == ms[..|maps| - 1] + [ms[|maps| - 1]];
+    }
     var i_t145 := kindAt(toks, p);
     if (!i_t145.COMMA?) {
+      forall j, ms | MappingsSubF(toks, pos, j, ms) ensures maps == ms && p == (if bracketed then j - 1 else j) {
+        MappingsShape(toks, if bracketed then pos + 1 else pos, if bracketed then j - 1 else j, ms);
+      }
       break;
     }
+    forall j, ms | MappingsSubF(toks, pos, j, ms) ensures |maps| < |ms| { }
     p := (p + 1);
   }
   if bracketed {
@@ -1282,6 +1478,7 @@ method parseSubscriptSorts(toks: seq<Token>, pos: int, end: int) returns (res: S
   ensures (match res { case ok(i_result_sorts, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> (Bracketed(toks, pos, res.pos) && GSorting(toks, pos + 1, res.pos - 1, res.sorts)) ||
                        (!K(toks, pos, TokKind.LBRACKET) && GSorting(toks, pos, res.pos, res.sorts))
+  ensures forall j, ss :: SortsSubF(toks, pos, j, ss) ==> res == SortRes.ok(ss, j)
 {
   var i_t149 := kindAt(toks, pos);
   var bracketed := i_t149.LBRACKET?;
@@ -1295,11 +1492,15 @@ method parseSubscriptSorts(toks: seq<Token>, pos: int, end: int) returns (res: S
     invariant (|sorts| == 0 && p == (if bracketed then pos + 1 else pos)) ||
               (|sorts| > 0 && p >= (if bracketed then pos + 1 else pos) + 2 && K(toks, p - 1, TokKind.COMMA) &&
                GSorting(toks, if bracketed then pos + 1 else pos, p - 1, sorts))
+    invariant forall j, ss :: SortsSubF(toks, pos, j, ss) ==> (if bracketed then j - 1 else j) <= |toks| && ((|sorts| == 0 && p == (if bracketed then pos + 1 else pos) && GSorting(toks, (if bracketed then pos + 1 else pos), (if bracketed then j - 1 else j), ss)) || (|sorts| > 0 && p - 1 < (if bracketed then j - 1 else j) && Rest(p - 1, (if bracketed then j - 1 else j), sorts, ss, SortsTail(toks))))
     decreases (|toks| - p)
   {
     ghost var p0 := p;
     ghost var sorts0 := sorts;
     parseColumnRef_ensures(toks, p, end);
+    forall j, ss | SortsSubF(toks, pos, j, ss) ensures exists e, s :: p < e <= (if bracketed then j - 1 else j) && GSortKey(toks, p, e, s) && Rest(e, (if bracketed then j - 1 else j), sorts + [s], ss, SortsTail(toks)) && (e < (if bracketed then j - 1 else j) ==> K(toks, e, TokKind.COMMA)) && (K(toks, e, TokKind.COMMA) || (!K(toks, e, TokKind.DOT) && !K(toks, e, TokKind.ASC) && !K(toks, e, TokKind.DESC))) {
+      SortsNext(toks, (if bracketed then pos + 1 else pos), (if bracketed then j - 1 else j), p, sorts, ss, end);
+    }
     var i_t150 := parseColumnRef(toks, p, end);
     var c := i_t150;
     match c {
@@ -1321,11 +1522,21 @@ method parseSubscriptSorts(toks: seq<Token>, pos: int, end: int) returns (res: S
         sorts := (sorts + [SortColumn(c.col, desc)]);
         assert GSortKey(toks, p0, p, SortColumn(c.col, desc)) by { assert p0 < c.pos <= p && GColumn(toks, p0, c.pos, c.col); }
         assert sorts[..|sorts| - 1] == sorts0;
+        forall j, ss | SortsSubF(toks, pos, j, ss) ensures Rest(p, (if bracketed then j - 1 else j), sorts, ss, SortsTail(toks)) && (p < (if bracketed then j - 1 else j) ==> K(toks, p, TokKind.COMMA)) && p <= (if bracketed then j - 1 else j) {
+          var e, s :| p0 < e <= (if bracketed then j - 1 else j) && GSortKey(toks, p0, e, s) && Rest(e, (if bracketed then j - 1 else j), sorts0 + [s], ss, SortsTail(toks)) &&
+                       (e < (if bracketed then j - 1 else j) ==> K(toks, e, TokKind.COMMA)) &&
+                       (K(toks, e, TokKind.COMMA) || (!K(toks, e, TokKind.DOT) && !K(toks, e, TokKind.ASC) && !K(toks, e, TokKind.DESC)));
+          SortKeyFacts(toks, p0, e, s, end);
+          assert SortColumn(c.col, desc) == s && p == e;
+        }
         assert GSorting(toks, if bracketed then pos + 1 else pos, p, sorts) by {
           if |sorts0| > 0 { assert K(toks, p0 - 1, TokKind.COMMA) && GSorting(toks, if bracketed then pos + 1 else pos, p0 - 1, sorts0); }
         }
         var i_t153 := kindAt(toks, p);
         if (!i_t153.COMMA?) {
+          forall j, ss | SortsSubF(toks, pos, j, ss) ensures sorts == ss && p == (if bracketed then j - 1 else j) {
+            ListDone(toks, TokKind.COMMA, SortElem(toks), p, (if bracketed then j - 1 else j), sorts, ss);
+          }
           break;
         }
         p := (p + 1);
@@ -1349,11 +1560,15 @@ method parseSubscriptGroup(toks: seq<Token>, pos: int, end: int) returns (res: G
   ensures (match res { case ok(i_result_groupBy, i_result_aggs, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> (Bracketed(toks, pos, res.pos) && GGrouping(toks, pos + 1, res.pos - 1, res.groupBy, res.aggs)) ||
                        (!K(toks, pos, TokKind.LBRACKET) && GGrouping(toks, pos, res.pos, res.groupBy, res.aggs))
+  ensures forall j, keys, aggs :: SubGroupF(toks, pos, j, keys, aggs) ==> res == GroupRes.ok(keys, aggs, j)
 {
   var i_t157 := kindAt(toks, pos);
   if i_t157.LBRACKET? {
     var i_t158 := parseGroupSpec(toks, (pos + 1), end);
     var g := i_t158;
+    forall j, keys, aggs | SubGroupF(toks, pos, j, keys, aggs) ensures g == GroupRes.ok(keys, aggs, j - 1) {
+      assert GroupF(toks, pos + 1, j - 1, keys, aggs);
+    }
     match g {
       case err(_, _) =>
         return GroupRes.err(g.message, g.pos);
@@ -1368,6 +1583,7 @@ method parseSubscriptGroup(toks: seq<Token>, pos: int, end: int) returns (res: G
     }
   }
   var i_t162 := parseGroupSpec(toks, pos, end);
+  forall j, keys, aggs | SubGroupF(toks, pos, j, keys, aggs) ensures GroupF(toks, pos, j, keys, aggs) { }
   return i_t162;
 }
 
@@ -1376,6 +1592,7 @@ method parseGroupSpec(toks: seq<Token>, pos: int, end: int) returns (res: GroupR
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_groupBy, i_result_aggs, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GGrouping(toks, pos, res.pos, res.groupBy, res.aggs)
+  ensures forall j, keys, aggs :: GroupF(toks, pos, j, keys, aggs) ==> res == GroupRes.ok(keys, aggs, j)
 {
   var groupBy: seq<ColumnRef> := [];
   var p := pos;
@@ -1383,90 +1600,137 @@ method parseGroupSpec(toks: seq<Token>, pos: int, end: int) returns (res: GroupR
   var i_branch9 := i_t163.IDENTIFIER?;
   if i_branch9 {
     var i_t164 := isCallParen(toks, (p + 1));
+    CallParenIs(toks, p + 1);
     i_branch9 := !(i_t164);
   }
   if i_branch9 {
-    while true
-      invariant (pos <= p)
-      invariant (p <= |toks|)
-      invariant ((|groupBy| > 0) ==> (pos < p))
-      invariant (|groupBy| == 0 && p == pos) || (|groupBy| > 0 && pos + 1 < p && K(toks, p - 1, TokKind.COMMA) && GColumns(toks, pos, p - 1, groupBy))
-      decreases (|toks| - p)
-    {
-      ghost var p0 := p;
-      ghost var cols0 := groupBy;
-      parseColumnRef_ensures(toks, p, end);
-      var i_t165 := parseColumnRef(toks, p, end);
-      var c := i_t165;
-      match c {
-        case err(_, _) =>
-          return GroupRes.err(c.message, c.pos);
-        case ok(_, _) =>
-          groupBy := (groupBy + [c.col]);
-          p := c.pos;
-          assert groupBy[..|groupBy| - 1] == cols0;
-          assert GColumns(toks, pos, p, groupBy) by {
-            if |cols0| > 0 { assert pos < p0 - 1 < p && GColumns(toks, pos, p0 - 1, cols0) && K(toks, p0 - 1, TokKind.COMMA) && GColumn(toks, p0, p, c.col); }
-          }
-          var i_t166 := kindAt(toks, p);
-          var i_branch10 := i_t166.COMMA?;
-          if i_branch10 {
-            var i_t167 := kindAt(toks, (p + 1));
-            i_branch10 := i_t167.IDENTIFIER?;
-          }
-          var i_branch11 := i_branch10;
-          if i_branch11 {
-            var i_t168 := isCallParen(toks, (p + 2));
-            i_branch11 := !(i_t168);
-          }
-          if !(i_branch11) {
-            break;
-          }
-          p := (p + 1);
-      }
+    var i_t165 := parseGroupColumns(toks, p, end);
+    var g := i_t165;
+    match g {
+      case err(_, _) =>
+        forall j, keys, aggs | GroupF(toks, pos, j, keys, aggs) ensures false { var kk, ap := GroupPlan(toks, pos, j, keys, aggs); }
+        return GroupRes.err(g.message, g.pos);
+      case ok(_, _) =>
+        groupBy := g.cols;
+        p := g.pos;
+        forall kk, keys | GColumns(toks, pos, kk, keys) && KeysStop(toks, kk) ensures p == kk && groupBy == keys { }
     }
   }
   assert (|groupBy| == 0 && p == pos) || (|groupBy| > 0 && pos < p && GColumns(toks, pos, p, groupBy));
   ghost var colEnd := p;
+  ghost var hasKeys := i_branch9;
+  forall j, keys, aggs | GroupF(toks, pos, j, keys, aggs) ensures (|keys| > 0) == hasKeys && (|keys| == 0 ==> groupBy == [] && p == pos) &&
+                                     (|keys| > 0 ==> groupBy == keys && GColumns(toks, pos, p, keys) && KeysStop(toks, p)) {
+    var kk, ap := GroupPlan(toks, pos, j, keys, aggs);
+  }
   var separated := false;
-  var i_t169 := kindAt(toks, p);
-  if i_t169.SEMICOLON? {
+  var i_t166 := kindAt(toks, p);
+  if i_t166.SEMICOLON? {
     separated := true;
     p := (p + 1);
   } else {
-    var i_branch12 := (|groupBy| > 0);
-    if i_branch12 {
-      var i_t170 := kindAt(toks, p);
-      i_branch12 := i_t170.COMMA?;
+    var i_branch10 := (|groupBy| > 0);
+    if i_branch10 {
+      var i_t167 := kindAt(toks, p);
+      i_branch10 := i_t167.COMMA?;
     }
-    if i_branch12 {
+    if i_branch10 {
       separated := true;
       p := (p + 1);
     }
   }
-  var i_branch14 := ((|groupBy| > 0) && !(separated));
-  if i_branch14 {
-    var i_t171 := kindAt(toks, p);
-    var i_branch13 := i_t171.IDENTIFIER?;
-    if i_branch13 {
-      var i_t172 := isCallParen(toks, (p + 1));
-      i_branch13 := i_t172;
+  var i_branch12 := ((|groupBy| > 0) && !(separated));
+  if i_branch12 {
+    var i_t168 := kindAt(toks, p);
+    var i_branch11 := i_t168.IDENTIFIER?;
+    if i_branch11 {
+      var i_t169 := isCallParen(toks, (p + 1));
+      i_branch11 := i_t169;
     }
-    i_branch14 := !(i_branch13);
+    i_branch12 := !(i_branch11);
   }
-  if i_branch14 {
+  forall j, keys, aggs | GroupF(toks, pos, j, keys, aggs) ensures (|aggs| == 0 <==> i_branch12) && (|aggs| == 0 ==> GroupRes.ok(groupBy, [], p) == GroupRes.ok(keys, aggs, j)) &&
+                                     (|aggs| > 0 ==> AggsF(toks, p, j, aggs) && groupBy == keys) {
+    var kk, ap := GroupPlan(toks, pos, j, keys, aggs);
+    GroupFollowFacts(toks, j);
+    CallParenIs(toks, colEnd + 1);
+  }
+  if i_branch12 {
     return GroupRes.ok(groupBy, [], p);
   }
   assert (|groupBy| == 0 && (p == pos || (p == pos + 1 && K(toks, pos, TokKind.SEMICOLON)))) ||
          (|groupBy| > 0 && (p == colEnd || (p == colEnd + 1 && (K(toks, colEnd, TokKind.SEMICOLON) || K(toks, colEnd, TokKind.COMMA)))));
-  var i_t173 := parseAggregates(toks, p, end);
-  var aggs := i_t173;
+  var i_t170 := parseAggregates(toks, p, end);
+  var aggs := i_t170;
   match aggs {
     case err(_, _) =>
+      forall j, keys, aggs | GroupF(toks, pos, j, keys, aggs) ensures false { var kk, ap := GroupPlan(toks, pos, j, keys, aggs); }
       return GroupRes.err(aggs.message, aggs.pos);
     case ok(_, _) =>
       return GroupRes.ok(groupBy, aggs.aggs, aggs.pos);
   }
+}
+
+method parseGroupColumns(toks: seq<Token>, pos: int, end: int) returns (res: ColsRes)
+  requires (0 <= pos)
+  requires (pos <= |toks|)
+  ensures (match res { case ok(i_result_cols, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
+  ensures res.ok? ==> GColumns(toks, pos, res.pos, res.cols)
+  ensures forall kk, keys :: GColumns(toks, pos, kk, keys) && KeysStop(toks, kk) ==> res == ColsRes.ok(keys, kk)
+{
+  var cols: seq<ColumnRef> := [];
+  var p := pos;
+  while true
+    invariant (pos <= p)
+    invariant (p <= |toks|)
+    invariant ((|cols| > 0) ==> (pos < p))
+    invariant (|cols| == 0 && p == pos) || (|cols| > 0 && pos + 1 < p && K(toks, p - 1, TokKind.COMMA) && GColumns(toks, pos, p - 1, cols))
+    invariant forall kk, keys :: GColumns(toks, pos, kk, keys) && KeysStop(toks, kk) ==> (|cols| == 0 && p == pos) || (|cols| > 0 && p - 1 < kk && Rest(p - 1, kk, cols, keys, ColumnsTail(toks)))
+    decreases (|toks| - p)
+  {
+    ghost var p0 := p;
+    ghost var cols0 := cols;
+    parseColumnRef_ensures(toks, p, end);
+    forall kk, keys | GColumns(toks, pos, kk, keys) && KeysStop(toks, kk) ensures parseColumnRef(toks, p, end).ok? && parseColumnRef(toks, p, end).pos <= kk &&
+        Rest(parseColumnRef(toks, p, end).pos, kk, cols + [parseColumnRef(toks, p, end).col], keys, ColumnsTail(toks)) {
+      GroupColsStep(toks, pos, p, end, cols, kk, keys);
+    }
+    var i_t171 := parseColumnRef(toks, p, end);
+    var c := i_t171;
+    match c {
+      case err(_, _) =>
+        return ColsRes.err(c.message, c.pos);
+      case ok(_, _) =>
+        cols := (cols + [c.col]);
+        p := c.pos;
+        assert cols[..|cols| - 1] == cols0;
+        assert GColumns(toks, pos, p, cols) by {
+          if |cols0| > 0 { assert pos < p0 - 1 < p && GColumns(toks, pos, p0 - 1, cols0) && K(toks, p0 - 1, TokKind.COMMA) && GColumn(toks, p0, p, c.col); }
+        }
+        var i_t172 := kindAt(toks, p);
+        var i_branch13 := i_t172.COMMA?;
+        if i_branch13 {
+          var i_t173 := kindAt(toks, (p + 1));
+          i_branch13 := i_t173.IDENTIFIER?;
+        }
+        var i_branch14 := i_branch13;
+        if i_branch14 {
+          var i_t174 := isCallParen(toks, (p + 2));
+          i_branch14 := !(i_t174);
+        }
+        if !(i_branch14) {
+          break;
+        }
+        forall kk, keys | GColumns(toks, pos, kk, keys) && KeysStop(toks, kk) ensures p < kk { KeysContinue(toks, p, kk, cols, keys); CallParenIs(toks, p + 2); }
+        p := (p + 1);
+    }
+  }
+  forall kk, keys | GColumns(toks, pos, kk, keys) && KeysStop(toks, kk) ensures ColsRes.ok(cols, p) == ColsRes.ok(keys, kk) {
+    KeysContinue(toks, p, kk, cols, keys);
+    CallParenIs(toks, p + 2);
+    RestNone(kk, cols, keys, ColumnsTail(toks));
+  }
+  return ColsRes.ok(cols, p);
 }
 
 method parseSubscriptAggregates(toks: seq<Token>, pos: int, end: int) returns (res: AggsRes)
@@ -1475,26 +1739,31 @@ method parseSubscriptAggregates(toks: seq<Token>, pos: int, end: int) returns (r
   ensures (match res { case ok(i_result_aggs, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> (Bracketed(toks, pos, res.pos) && GAggregates(toks, pos + 1, res.pos - 1, res.aggs)) ||
                        (!K(toks, pos, TokKind.LBRACKET) && GAggregates(toks, pos, res.pos, res.aggs))
+  ensures forall j, aggs :: SubAggsF(toks, pos, j, aggs) ==> res == AggsRes.ok(aggs, j)
 {
-  var i_t174 := kindAt(toks, pos);
-  if i_t174.LBRACKET? {
-    var i_t175 := parseAggregates(toks, (pos + 1), end);
-    var a := i_t175;
+  var i_t175 := kindAt(toks, pos);
+  if i_t175.LBRACKET? {
+    var i_t176 := parseAggregates(toks, (pos + 1), end);
+    var a := i_t176;
+    forall j, aggs | SubAggsF(toks, pos, j, aggs) ensures a == AggsRes.ok(aggs, j - 1) {
+      assert AggsF(toks, pos + 1, j - 1, aggs);
+    }
     match a {
       case err(_, _) =>
         return AggsRes.err(a.message, a.pos);
       case ok(_, _) =>
-        var i_t176 := kindAt(toks, a.pos);
-        if (!i_t176.RBRACKET?) {
-          var i_t177 := expectedErr(toks, a.pos, "RBRACKET", end);
-          var i_t178 := posAt(toks, a.pos, end);
-          return AggsRes.err(i_t177, i_t178);
+        var i_t177 := kindAt(toks, a.pos);
+        if (!i_t177.RBRACKET?) {
+          var i_t178 := expectedErr(toks, a.pos, "RBRACKET", end);
+          var i_t179 := posAt(toks, a.pos, end);
+          return AggsRes.err(i_t178, i_t179);
         }
         return AggsRes.ok(a.aggs, (a.pos + 1));
     }
   }
-  var i_t179 := parseAggregates(toks, pos, end);
-  return i_t179;
+  var i_t180 := parseAggregates(toks, pos, end);
+  forall j, aggs | SubAggsF(toks, pos, j, aggs) ensures AggsF(toks, pos, j, aggs) { OperandAtStarts(toks, j); }
+  return i_t180;
 }
 
 method parseAggregates(toks: seq<Token>, pos: int, end: int) returns (res: AggsRes)
@@ -1502,6 +1771,7 @@ method parseAggregates(toks: seq<Token>, pos: int, end: int) returns (res: AggsR
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_aggs, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GAggregates(toks, pos, res.pos, res.aggs)
+  ensures forall j, as_ :: AggsF(toks, pos, j, as_) ==> res == AggsRes.ok(as_, j)
 {
   var aggs: seq<AggregateExpr> := [];
   var p := pos;
@@ -1510,36 +1780,40 @@ method parseAggregates(toks: seq<Token>, pos: int, end: int) returns (res: AggsR
     invariant (p <= |toks|)
     invariant ((|aggs| > 0) ==> (pos < p))
     invariant (|aggs| == 0 && p == pos) || (|aggs| > 0 && pos + 4 < p && K(toks, p - 1, TokKind.COMMA) && GAggregates(toks, pos, p - 1, aggs))
+    invariant forall j, as_ :: AggsF(toks, pos, j, as_) ==> (|aggs| == 0 && p == pos) || (|aggs| > 0 && p - 1 < j && Rest(p - 1, j, aggs, as_, AggsTail(toks)))
     decreases (|toks| - p)
   {
     ghost var p0 := p;
     ghost var aggs0 := aggs;
-    var i_t180 := kindAt(toks, p);
-    if (!i_t180.IDENTIFIER?) {
-      var i_t181 := expectedErr(toks, p, "IDENTIFIER", end);
-      var i_t182 := posAt(toks, p, end);
-      return AggsRes.err(i_t181, i_t182);
+    var i_t181 := kindAt(toks, p);
+    if (!i_t181.IDENTIFIER?) {
+      var i_t182 := expectedErr(toks, p, "IDENTIFIER", end);
+      var i_t183 := posAt(toks, p, end);
+      forall j, as_ | AggsF(toks, pos, j, as_) ensures false { AggsNext(toks, pos, p0, aggs0, j, as_); var e, a :| p0 < e <= j && GAggregate(toks, p0, e, a) && Rest(e, j, aggs0 + [a], as_, AggsTail(toks)) && (e < j ==> K(toks, e, TokKind.COMMA)) && !K(toks, e, TokKind.AS); AggregateFacts(toks, p0, e, a, end); }
+      return AggsRes.err(i_t182, i_t183);
     }
-    var i_t184 := textAt(toks, p);
-    var i_t183 := asciiUpper(i_t184);
-    var func := i_t183;
-    var i_t185 := isCallParen(toks, (p + 1));
-    if !(i_t185) {
-      var i_t186 := textAt(toks, p);
-      var i_t187 := posAt(toks, (p + 1), end);
+    var i_t185 := textAt(toks, p);
+    var i_t184 := asciiUpper(i_t185);
+    var func := i_t184;
+    var i_t186 := isCallParen(toks, (p + 1));
+    if !(i_t186) {
+      var i_t187 := textAt(toks, p);
       var i_t188 := posAt(toks, (p + 1), end);
-      return AggsRes.err(((("Expected '(' directly after " + i_t186) + " at position ") + ("" + IntToString(i_t187))), i_t188);
+      var i_t189 := posAt(toks, (p + 1), end);
+      forall j, as_ | AggsF(toks, pos, j, as_) ensures false { AggsNext(toks, pos, p0, aggs0, j, as_); var e, a :| p0 < e <= j && GAggregate(toks, p0, e, a) && Rest(e, j, aggs0 + [a], as_, AggsTail(toks)) && (e < j ==> K(toks, e, TokKind.COMMA)) && !K(toks, e, TokKind.AS); AggregateFacts(toks, p0, e, a, end); }
+      return AggsRes.err(((("Expected '(' directly after " + i_t187) + " at position ") + ("" + IntToString(i_t188))), i_t189);
     }
     var col := ColumnRef(None, "*");
     var q := (p + 2);
-    var i_t189 := kindAt(toks, q);
-    if i_t189.STAR? {
+    var i_t190 := kindAt(toks, q);
+    if i_t190.STAR? {
       q := (q + 1);
     } else {
-      var i_t190 := parseColumnRef(toks, q, end);
-      var c := i_t190;
+      var i_t191 := parseColumnRef(toks, q, end);
+      var c := i_t191;
       match c {
         case err(_, _) =>
+          forall j, as_ | AggsF(toks, pos, j, as_) ensures false { AggsNext(toks, pos, p0, aggs0, j, as_); var e, a :| p0 < e <= j && GAggregate(toks, p0, e, a) && Rest(e, j, aggs0 + [a], as_, AggsTail(toks)) && (e < j ==> K(toks, e, TokKind.COMMA)) && !K(toks, e, TokKind.AS); AggregateFacts(toks, p0, e, a, end); }
           return AggsRes.err(c.message, c.pos);
         case ok(_, _) =>
           col := c.col;
@@ -1548,24 +1822,26 @@ method parseAggregates(toks: seq<Token>, pos: int, end: int) returns (res: AggsR
     }
     ghost var k0 := q;
     assert p0 + 2 < k0 && ((K(toks, p0 + 2, TokKind.STAR) && k0 == p0 + 3 && col == ColumnRef(None, "*")) || GColumn(toks, p0 + 2, k0, col));
-    var i_t191 := kindAt(toks, q);
-    if (!i_t191.RPAREN?) {
-      var i_t192 := expectedErr(toks, q, "RPAREN", end);
-      var i_t193 := posAt(toks, q, end);
-      return AggsRes.err(i_t192, i_t193);
+    var i_t192 := kindAt(toks, q);
+    if (!i_t192.RPAREN?) {
+      var i_t193 := expectedErr(toks, q, "RPAREN", end);
+      var i_t194 := posAt(toks, q, end);
+      forall j, as_ | AggsF(toks, pos, j, as_) ensures false { AggsNext(toks, pos, p0, aggs0, j, as_); var e, a :| p0 < e <= j && GAggregate(toks, p0, e, a) && Rest(e, j, aggs0 + [a], as_, AggsTail(toks)) && (e < j ==> K(toks, e, TokKind.COMMA)) && !K(toks, e, TokKind.AS); AggregateFacts(toks, p0, e, a, end); }
+      return AggsRes.err(i_t193, i_t194);
     }
     q := (q + 1);
     var alias := None;
-    var i_t194 := kindAt(toks, q);
-    if i_t194.AS? {
-      var i_t195 := kindAt(toks, (q + 1));
-      if (!i_t195.IDENTIFIER?) {
-        var i_t196 := expectedErr(toks, (q + 1), "IDENTIFIER", end);
-        var i_t197 := posAt(toks, (q + 1), end);
-        return AggsRes.err(i_t196, i_t197);
+    var i_t195 := kindAt(toks, q);
+    if i_t195.AS? {
+      var i_t196 := kindAt(toks, (q + 1));
+      if (!i_t196.IDENTIFIER?) {
+        var i_t197 := expectedErr(toks, (q + 1), "IDENTIFIER", end);
+        var i_t198 := posAt(toks, (q + 1), end);
+        forall j, as_ | AggsF(toks, pos, j, as_) ensures false { AggsNext(toks, pos, p0, aggs0, j, as_); var e, a :| p0 < e <= j && GAggregate(toks, p0, e, a) && Rest(e, j, aggs0 + [a], as_, AggsTail(toks)) && (e < j ==> K(toks, e, TokKind.COMMA)) && !K(toks, e, TokKind.AS); AggregateFacts(toks, p0, e, a, end); }
+        return AggsRes.err(i_t197, i_t198);
       }
-      var i_t198 := textAt(toks, (q + 1));
-      alias := Some(i_t198);
+      var i_t199 := textAt(toks, (q + 1));
+      alias := Some(i_t199);
       q := (q + 2);
     }
     assert K(toks, p0, TokKind.IDENTIFIER) && func == Upper(W(toks, p0)) && K(toks, p0 + 1, TokKind.LPAREN);
@@ -1574,12 +1850,25 @@ method parseAggregates(toks: seq<Token>, pos: int, end: int) returns (res: AggsR
     assert GAggregate(toks, p0, q, AggregateExpr(func, col, alias)) by { assert p0 + 2 < k0 < q; }
     aggs := (aggs + [AggregateExpr(func, col, alias)]);
     p := q;
+    forall j, as_ | AggsF(toks, pos, j, as_) ensures Rest(p, j, aggs, as_, AggsTail(toks)) && (p < j ==> K(toks, p, TokKind.COMMA)) && p <= j {
+      AggsNext(toks, pos, p0, aggs0, j, as_); var e, a :| p0 < e <= j && GAggregate(toks, p0, e, a) && Rest(e, j, aggs0 + [a], as_, AggsTail(toks)) && (e < j ==> K(toks, e, TokKind.COMMA)) && !K(toks, e, TokKind.AS); AggregateFacts(toks, p0, e, a, end);
+      var k :| p0 + 2 < k < e && K(toks, k, TokKind.RPAREN) &&
+           ((K(toks, p0 + 2, TokKind.STAR) && k == p0 + 3 && a.column == ColumnRef(None, "*")) ||
+            (!K(toks, p0 + 2, TokKind.STAR) && p0 + 2 <= |toks| && parseColumnRef(toks, p0 + 2, end) == ColRes.ok(a.column, k))) &&
+           ((a.alias.None? && e == k + 1 && !K(toks, k + 1, TokKind.AS)) ||
+            (a.alias.Some? && e == k + 3 && K(toks, k + 1, TokKind.AS) && K(toks, k + 2, TokKind.IDENTIFIER) && a.alias.value == W(toks, k + 2)));
+      assert k0 == k && col == a.column;
+      assert AggregateExpr(func, col, alias) == a && p == e;
+    }
     assert aggs[..|aggs| - 1] == aggs0;
     assert GAggregates(toks, pos, p, aggs) by {
       if |aggs0| > 0 { assert K(toks, p0 - 1, TokKind.COMMA) && GAggregates(toks, pos, p0 - 1, aggs0); }
     }
-    var i_t199 := kindAt(toks, p);
-    if (!i_t199.COMMA?) {
+    var i_t200 := kindAt(toks, p);
+    if (!i_t200.COMMA?) {
+      forall j, as_ | AggsF(toks, pos, j, as_) ensures aggs == as_ && p == j {
+        ListDone(toks, TokKind.COMMA, AggElem(toks), p, j, aggs, as_);
+      }
       break;
     }
     p := (p + 1);
@@ -1592,6 +1881,7 @@ method parseColumnList(toks: seq<Token>, pos: int, end: int) returns (res: ColsR
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cols, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GColumns(toks, pos, res.pos, res.cols)
+  ensures forall j, cs :: GColumns(toks, pos, j, cs) && !K(toks, j, TokKind.COMMA) && !K(toks, j, TokKind.DOT) ==> res == ColsRes.ok(cs, j)
 {
   var cols: seq<ColumnRef> := [];
   var p := pos;
@@ -1600,13 +1890,17 @@ method parseColumnList(toks: seq<Token>, pos: int, end: int) returns (res: ColsR
     invariant (p <= |toks|)
     invariant ((|cols| > 0) ==> (pos < p))
     invariant (|cols| == 0 && p == pos) || (|cols| > 0 && pos + 1 < p && K(toks, p - 1, TokKind.COMMA) && GColumns(toks, pos, p - 1, cols))
+    invariant forall j, cs :: GColumns(toks, pos, j, cs) && !K(toks, j, TokKind.COMMA) && !K(toks, j, TokKind.DOT) ==> (|cols| == 0 && p == pos) || (|cols| > 0 && p - 1 < j && Rest(p - 1, j, cols, cs, ColumnsTail(toks)))
     decreases (|toks| - p)
   {
     ghost var p0 := p;
     ghost var cols0 := cols;
     parseColumnRef_ensures(toks, p, end);
-    var i_t200 := parseColumnRef(toks, p, end);
-    var c := i_t200;
+    forall j, cs | GColumns(toks, pos, j, cs) && !K(toks, j, TokKind.COMMA) && !K(toks, j, TokKind.DOT) ensures parseColumnRef(toks, p, end).ok? && Rest(parseColumnRef(toks, p, end).pos, j, cols + [parseColumnRef(toks, p, end).col], cs, ColumnsTail(toks)) {
+      ColumnsStep(toks, pos, p, end, cols, j, cs);
+    }
+    var i_t201 := parseColumnRef(toks, p, end);
+    var c := i_t201;
     match c {
       case err(_, _) =>
         return ColsRes.err(c.message, c.pos);
@@ -1617,12 +1911,16 @@ method parseColumnList(toks: seq<Token>, pos: int, end: int) returns (res: ColsR
         assert GColumns(toks, pos, p, cols) by {
           if |cols0| > 0 { assert pos < p0 - 1 < p && GColumns(toks, pos, p0 - 1, cols0) && K(toks, p0 - 1, TokKind.COMMA) && GColumn(toks, p0, p, c.col); }
         }
-        var i_t201 := kindAt(toks, p);
-        if (!i_t201.COMMA?) {
+        var i_t202 := kindAt(toks, p);
+        if (!i_t202.COMMA?) {
           break;
         }
+        forall j, cs | GColumns(toks, pos, j, cs) && !K(toks, j, TokKind.COMMA) && !K(toks, j, TokKind.DOT) ensures p < j { if p == j { } }
         p := (p + 1);
     }
+  }
+  forall j, cs | GColumns(toks, pos, j, cs) && !K(toks, j, TokKind.COMMA) && !K(toks, j, TokKind.DOT) ensures ColsRes.ok(cols, p) == ColsRes.ok(cs, j) {
+    ColumnsDone(toks, p, j, cols, cs);
   }
   return ColsRes.ok(cols, p);
 }
@@ -1632,10 +1930,17 @@ method parseOr(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GCond(toks, pos, res.pos, res.cond)
+  ensures forall j, x :: GCond(toks, pos, j, x) && FolCond(toks, j) ==> res == CondRes.ok(x, j)
   decreases (((|toks| - pos) * 32) + 19)
 {
-  var i_t202 := parseAnd(toks, pos, end);
-  var first := i_t202;
+  var i_t203 := parseAnd(toks, pos, end);
+  var first := i_t203;
+  forall j, x | GCond(toks, pos, j, x) && FolCond(toks, j) ensures first.ok? && Rest(first.pos, j, first.cond, x, OrTail(toks)) {
+    OrSplit(toks, pos, j, x);
+    var e, x0 :| pos < e <= j && GConjunction(toks, pos, e, x0) && Rest(e, j, x0, x, OrTail(toks));
+    if e < j { OrRestStart(toks, e, j, x0, x); }
+    assert first == CondRes.ok(x0, e);
+  }
   match first {
     case err(_, _) =>
       return CondRes.err(first.message, first.pos);
@@ -1646,10 +1951,18 @@ method parseOr(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
         invariant (pos < p)
         invariant (p <= |toks|)
         invariant GCond(toks, pos, p, left)
+        invariant forall j, x :: GCond(toks, pos, j, x) && FolCond(toks, j) ==> Rest(p, j, left, x, OrTail(toks))
         decreases (|toks| - p)
       {
-        var i_t203 := parseAnd(toks, (p + 1), end);
-        var r := i_t203;
+        var i_t204 := parseAnd(toks, (p + 1), end);
+        var r := i_t204;
+        forall j, x | GCond(toks, pos, j, x) && FolCond(toks, j) ensures r.ok? && Rest(r.pos, j, ConditionNode.or(left, r.cond), x, OrTail(toks)) {
+          assert p < j;
+          var e, acc' :| p < e <= j && OrTail(toks)(p, e, left, acc') && Rest(e, j, acc', x, OrTail(toks));
+          var r0 :| GConjunction(toks, p + 1, e, r0) && acc' == ConditionNode.or(left, r0);
+          if e < j { OrRestStart(toks, e, j, acc', x); }
+          assert r == CondRes.ok(r0, e);
+        }
         match r {
           case err(_, _) =>
             return CondRes.err(r.message, r.pos);
@@ -1661,6 +1974,10 @@ method parseOr(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
             p := r.pos;
         }
       }
+      forall j, x | GCond(toks, pos, j, x) && FolCond(toks, j) ensures CondRes.ok(left, p) == CondRes.ok(x, j) {
+        if p < j { OrRestStart(toks, p, j, left, x); }
+        RestNone(j, left, x, OrTail(toks));
+      }
       return CondRes.ok(left, p);
   }
 }
@@ -1670,10 +1987,17 @@ method parseAnd(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GConjunction(toks, pos, res.pos, res.cond)
+  ensures forall j, x :: GConjunction(toks, pos, j, x) && FolConj(toks, j) ==> res == CondRes.ok(x, j)
   decreases (((|toks| - pos) * 32) + 18)
 {
-  var i_t204 := parseNot(toks, pos, end);
-  var first := i_t204;
+  var i_t205 := parseNot(toks, pos, end);
+  var first := i_t205;
+  forall j, x | GConjunction(toks, pos, j, x) && FolConj(toks, j) ensures first.ok? && Rest(first.pos, j, first.cond, x, AndTail(toks)) {
+    AndSplit(toks, pos, j, x);
+    var e, x0 :| pos < e <= j && GNegation(toks, pos, e, x0) && Rest(e, j, x0, x, AndTail(toks));
+    if e < j { AndRestStart(toks, e, j, x0, x); }
+    assert first == CondRes.ok(x0, e);
+  }
   match first {
     case err(_, _) =>
       return CondRes.err(first.message, first.pos);
@@ -1684,10 +2008,18 @@ method parseAnd(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
         invariant (pos < p)
         invariant (p <= |toks|)
         invariant GConjunction(toks, pos, p, left)
+        invariant forall j, x :: GConjunction(toks, pos, j, x) && FolConj(toks, j) ==> Rest(p, j, left, x, AndTail(toks))
         decreases (|toks| - p)
       {
-        var i_t205 := parseNot(toks, (p + 1), end);
-        var r := i_t205;
+        var i_t206 := parseNot(toks, (p + 1), end);
+        var r := i_t206;
+        forall j, x | GConjunction(toks, pos, j, x) && FolConj(toks, j) ensures r.ok? && Rest(r.pos, j, ConditionNode.and(left, r.cond), x, AndTail(toks)) {
+          assert p < j;
+          var e, acc' :| p < e <= j && AndTail(toks)(p, e, left, acc') && Rest(e, j, acc', x, AndTail(toks));
+          var r0 :| GNegation(toks, p + 1, e, r0) && acc' == ConditionNode.and(left, r0);
+          if e < j { AndRestStart(toks, e, j, acc', x); }
+          assert r == CondRes.ok(r0, e);
+        }
         match r {
           case err(_, _) =>
             return CondRes.err(r.message, r.pos);
@@ -1699,6 +2031,10 @@ method parseAnd(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
             p := r.pos;
         }
       }
+      forall j, x | GConjunction(toks, pos, j, x) && FolConj(toks, j) ensures CondRes.ok(left, p) == CondRes.ok(x, j) {
+        if p < j { AndRestStart(toks, p, j, left, x); }
+        RestNone(j, left, x, AndTail(toks));
+      }
       return CondRes.ok(left, p);
   }
 }
@@ -1708,12 +2044,13 @@ method parseNot(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GNegation(toks, pos, res.pos, res.cond)
+  ensures forall j, x :: GNegation(toks, pos, j, x) && NotValueCont(toks, j) ==> res == CondRes.ok(x, j)
   decreases (((|toks| - pos) * 32) + 17)
 {
-  var i_t206 := kindAt(toks, pos);
-  if i_t206.NOT? {
-    var i_t207 := parseNot(toks, (pos + 1), end);
-    var r := i_t207;
+  var i_t207 := kindAt(toks, pos);
+  if i_t207.NOT? {
+    var i_t208 := parseNot(toks, (pos + 1), end);
+    var r := i_t208;
     match r {
       case err(_, _) =>
         return CondRes.err(r.message, r.pos);
@@ -1721,8 +2058,8 @@ method parseNot(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
         return CondRes.ok(not(r.cond), r.pos);
     }
   }
-  var i_t208 := parseComparison(toks, pos, end);
-  return i_t208;
+  var i_t209 := parseComparison(toks, pos, end);
+  return i_t209;
 }
 
 method parseComparison(toks: seq<Token>, pos: int, end: int) returns (res: CondRes)
@@ -1730,42 +2067,57 @@ method parseComparison(toks: seq<Token>, pos: int, end: int) returns (res: CondR
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_cond, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GComparison(toks, pos, res.pos, res.cond)
+  ensures forall j, x :: GComparison(toks, pos, j, x) && NotValueCont(toks, j) ==> res == CondRes.ok(x, j)
   decreases (((|toks| - pos) * 32) + 16)
 {
-  var i_t209 := kindAt(toks, pos);
-  if i_t209.LPAREN? {
-    var i_t210 := parseOr(toks, (pos + 1), end);
-    var c := i_t210;
+  var i_t210 := kindAt(toks, pos);
+  if i_t210.LPAREN? {
+    var i_t211 := parseOr(toks, (pos + 1), end);
+    var c := i_t211;
+    forall j, x | GComparison(toks, pos, j, x) && NotValueCont(toks, j) ensures c == CondRes.ok(x, j - 1) {
+      assert GCond(toks, pos + 1, j - 1, x) && K(toks, j - 1, TokKind.RPAREN) && FolCond(toks, j - 1);
+    }
     match c {
       case err(_, _) =>
         return CondRes.err(c.message, c.pos);
       case ok(_, _) =>
-        var i_t211 := kindAt(toks, c.pos);
-        if (!i_t211.RPAREN?) {
-          var i_t212 := expectedErr(toks, c.pos, "RPAREN", end);
-          var i_t213 := posAt(toks, c.pos, end);
-          return CondRes.err(i_t212, i_t213);
+        var i_t212 := kindAt(toks, c.pos);
+        if (!i_t212.RPAREN?) {
+          var i_t213 := expectedErr(toks, c.pos, "RPAREN", end);
+          var i_t214 := posAt(toks, c.pos, end);
+          return CondRes.err(i_t213, i_t214);
         }
         return CondRes.ok(c.cond, (c.pos + 1));
     }
   }
-  var i_t214 := parseValue(toks, pos, end);
-  var left := i_t214;
+  var i_t215 := parseValue(toks, pos, end);
+  var left := i_t215;
+  forall j, x | GComparison(toks, pos, j, x) && NotValueCont(toks, j) ensures left.ok? && comparator(kindAt(toks, left.pos)) == x.op &&
+                              left.value == x.left_comparison && left.pos + 1 < j && GValue(toks, left.pos + 1, j, x.right_comparison) {
+    CmpSplit(toks, pos, j, x);
+    var k :| pos < k < j - 1 && GValue(toks, pos, k, x.left_comparison) && GComparator(toks, k, x.op) &&
+             GValue(toks, k + 1, j, x.right_comparison) && NotValueCont(toks, k);
+    assert left == ValRes.ok(x.left_comparison, k);
+    ComparatorIs(toks, k, x.op);
+  }
   match left {
     case err(_, _) =>
       return CondRes.err(left.message, left.pos);
     case ok(_, _) =>
-      var i_t216 := kindAt(toks, left.pos);
-      var i_t215 := comparator(i_t216);
-      var op := i_t215;
+      var i_t217 := kindAt(toks, left.pos);
+      var i_t216 := comparator(i_t217);
+      var op := i_t216;
       if (op == "") {
-        var i_t217 := posAt(toks, left.pos, end);
-        var i_t218 := textAt(toks, left.pos);
-        var i_t219 := posAt(toks, left.pos, end);
-        return CondRes.err((((("Expected comparison operator at position " + ("" + IntToString(i_t217))) + ", got '") + i_t218) + "'"), i_t219);
+        var i_t218 := posAt(toks, left.pos, end);
+        var i_t219 := textAt(toks, left.pos);
+        var i_t220 := posAt(toks, left.pos, end);
+        return CondRes.err((((("Expected comparison operator at position " + ("" + IntToString(i_t218))) + ", got '") + i_t219) + "'"), i_t220);
       }
-      var i_t220 := parseValue(toks, (left.pos + 1), end);
-      var right := i_t220;
+      var i_t221 := parseValue(toks, (left.pos + 1), end);
+      var right := i_t221;
+      forall j, x | GComparison(toks, pos, j, x) && NotValueCont(toks, j) ensures right == ValRes.ok(x.right_comparison, j) && op == x.op && left.value == x.left_comparison && x.comparison? {
+        CmpSplit(toks, pos, j, x);
+      }
       match right {
         case err(_, _) =>
           return CondRes.err(right.message, right.pos);
@@ -1780,41 +2132,49 @@ method parseValue(toks: seq<Token>, pos: int, end: int) returns (res: ValRes)
   requires (pos <= |toks|)
   ensures (match res { case ok(i_result_value, i_result_pos) => ((pos < i_result_pos) && (i_result_pos <= |toks|)) case _ => true })
   ensures res.ok? ==> GValue(toks, pos, res.pos, res.value)
+  ensures forall j, v :: GValue(toks, pos, j, v) && NotValueCont(toks, j) ==> res == ValRes.ok(v, j)
   decreases (((|toks| - pos) * 32) + 15)
 {
-  var i_t221 := kindAt(toks, pos);
-  var k := i_t221;
+  var i_t222 := kindAt(toks, pos);
+  var k := i_t222;
   if k.STRING? {
-    var i_t222 := textAt(toks, pos);
-    return ValRes.ok(string_(i_t222), (pos + 1));
+    var i_t223 := textAt(toks, pos);
+    return ValRes.ok(string_(i_t223), (pos + 1));
   }
   if k.NUMBER? {
-    var i_t223 := textAt(toks, pos);
-    return ValRes.ok(number(i_t223), (pos + 1));
+    var i_t224 := textAt(toks, pos);
+    return ValRes.ok(number(i_t224), (pos + 1));
   }
   if (!k.IDENTIFIER?) {
-    var i_t224 := posAt(toks, pos, end);
-    var i_t225 := textAt(toks, pos);
-    var i_t226 := posAt(toks, pos, end);
-    return ValRes.err((((("Expected value expression at position " + ("" + IntToString(i_t224))) + ", got '") + i_t225) + "'"), i_t226);
+    var i_t225 := posAt(toks, pos, end);
+    var i_t226 := textAt(toks, pos);
+    var i_t227 := posAt(toks, pos, end);
+    return ValRes.err((((("Expected value expression at position " + ("" + IntToString(i_t225))) + ", got '") + i_t226) + "'"), i_t227);
   }
-  var i_t227 := textAt(toks, pos);
-  var name := i_t227;
+  var i_t228 := textAt(toks, pos);
+  var name := i_t228;
   if ((((pos + 1) < |toks|) && toks[(pos + 1)].kind.LPAREN?) && (toks[(pos + 1)].pos == toks[pos].end)) {
+    assert forall j, v :: GValue(toks, pos, j, v) && NotValueCont(toks, j) ==> v.functionCall? && v.name == name && K(toks, j - 1, TokKind.RPAREN) && pos + 2 <= j - 1 && GArgs(toks, pos + 2, j - 1, v.args);
     var args: seq<ValueExpr> := [];
     var p := (pos + 2);
-    var i_t228 := kindAt(toks, p);
-    if (!i_t228.RPAREN?) {
+    var i_t229 := kindAt(toks, p);
+    if (!i_t229.RPAREN?) {
       while true
         invariant ((pos + 2) <= p)
         invariant (p <= |toks|)
         invariant (|args| == 0 && p == pos + 2) || (|args| > 0 && p >= pos + 3 && K(toks, p - 1, TokKind.COMMA) && GArgs(toks, pos + 2, p - 1, args))
+        invariant forall j, v :: GValue(toks, pos, j, v) && NotValueCont(toks, j) ==> v.functionCall? && v.name == name && K(toks, j - 1, TokKind.RPAREN) && ((|args| == 0 && p == pos + 2 && GArgs(toks, pos + 2, j - 1, v.args) && |v.args| > 0) || (|args| > 0 && p - 1 < j - 1 && Rest(p - 1, j - 1, args, v.args, ArgsTail(toks))))
         decreases (|toks| - p)
       {
         ghost var p0 := p;
         ghost var args0 := args;
-        var i_t229 := parseValue(toks, p, end);
-        var a := i_t229;
+        var i_t230 := parseValue(toks, p, end);
+        var a := i_t230;
+        forall j, v | GValue(toks, pos, j, v) && NotValueCont(toks, j) ensures a.ok? && Rest(a.pos, j - 1, args + [a.value], v.args, ArgsTail(toks)) {
+          ArgsNext(toks, pos, p, args, j - 1, v.args);
+          var e, x :| p < e <= j - 1 && GValue(toks, p, e, x) && NotValueCont(toks, e) && Rest(e, j - 1, args + [x], v.args, ArgsTail(toks));
+          assert a == ValRes.ok(x, e);
+        }
         match a {
           case err(_, _) =>
             return ValRes.err(a.message, a.pos);
@@ -1825,33 +2185,46 @@ method parseValue(toks: seq<Token>, pos: int, end: int) returns (res: ValRes)
             assert GArgs(toks, pos + 2, p, args) by {
               if |args0| > 0 { assert pos + 2 < p0 - 1 < p && GArgs(toks, pos + 2, p0 - 1, args0) && K(toks, p0 - 1, TokKind.COMMA) && GValue(toks, p0, p, a.value); }
             }
-            var i_t230 := kindAt(toks, p);
-            if (!i_t230.COMMA?) {
+            var i_t231 := kindAt(toks, p);
+            if (!i_t231.COMMA?) {
+              assert forall j, v :: GValue(toks, pos, j, v) && NotValueCont(toks, j) ==> Rest(p, j - 1, args, v.args, ArgsTail(toks));
               break;
             }
+            forall j, v | GValue(toks, pos, j, v) && NotValueCont(toks, j) ensures p < j - 1 { }
             p := (p + 1);
         }
       }
     }
     assert GArgs(toks, pos + 2, p, args);
-    var i_t231 := kindAt(toks, p);
-    if (!i_t231.RPAREN?) {
-      var i_t232 := expectedErr(toks, p, "RPAREN", end);
-      var i_t233 := posAt(toks, p, end);
-      return ValRes.err(i_t232, i_t233);
+    forall j, v | GValue(toks, pos, j, v) && NotValueCont(toks, j) ensures p == j - 1 && args == v.args {
+      if |args| == 0 {
+        assert p == pos + 2 && K(toks, p, TokKind.RPAREN);
+        if |v.args| > 0 {
+          ArgsSplit(toks, pos + 2, j - 1, v.args);
+          var e :| pos + 2 < e <= j - 1 && GValue(toks, pos + 2, e, v.args[0]) && Rest(e, j - 1, [v.args[0]], v.args, ArgsTail(toks));
+        }
+      } else {
+        ListDone(toks, TokKind.COMMA, ValueElem(toks), p, j - 1, args, v.args);
+      }
+    }
+    var i_t232 := kindAt(toks, p);
+    if (!i_t232.RPAREN?) {
+      var i_t233 := expectedErr(toks, p, "RPAREN", end);
+      var i_t234 := posAt(toks, p, end);
+      return ValRes.err(i_t233, i_t234);
     }
     return ValRes.ok(functionCall(name, args), (p + 1));
   }
-  var i_t234 := kindAt(toks, (pos + 1));
-  if i_t234.DOT? {
-    var i_t235 := kindAt(toks, (pos + 2));
-    if (!i_t235.IDENTIFIER?) {
-      var i_t236 := expectedErr(toks, (pos + 2), "IDENTIFIER", end);
-      var i_t237 := posAt(toks, (pos + 2), end);
-      return ValRes.err(i_t236, i_t237);
+  var i_t235 := kindAt(toks, (pos + 1));
+  if i_t235.DOT? {
+    var i_t236 := kindAt(toks, (pos + 2));
+    if (!i_t236.IDENTIFIER?) {
+      var i_t237 := expectedErr(toks, (pos + 2), "IDENTIFIER", end);
+      var i_t238 := posAt(toks, (pos + 2), end);
+      return ValRes.err(i_t237, i_t238);
     }
-    var i_t238 := textAt(toks, (pos + 2));
-    return ValRes.ok(columnRef(ColumnRef(Some(name), i_t238)), (pos + 3));
+    var i_t239 := textAt(toks, (pos + 2));
+    return ValRes.ok(columnRef(ColumnRef(Some(name), i_t239)), (pos + 3));
   }
   return ValRes.ok(columnRef(ColumnRef(None, name)), (pos + 1));
 }
